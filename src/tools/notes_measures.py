@@ -39,6 +39,8 @@ def setup_notes_measures_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
             bool,
             "If True, add this pitch to the current chord instead of writing the next melody note",
         ] = False,
+        tpc: Annotated[Optional[int], "Optional MuseScore tonal pitch class spelling"] = None,
+        spelling: Annotated[Optional[str], "Optional written spelling such as F# or Gb"] = None,
         voice: Annotated[
             Optional[int], "Voice number (0-3); omitted uses the cursor's current voice"
         ] = None,
@@ -51,6 +53,10 @@ def setup_notes_measures_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
         }
         if voice is not None:
             params["voice"] = voice
+        if tpc is not None:
+            params["tpc"] = tpc
+        if spelling is not None:
+            params["spelling"] = spelling
         return await client.request("addNote", params)
 
     @mcp.tool(

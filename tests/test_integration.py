@@ -253,6 +253,9 @@ def test_mock_supported_wrappers_forward_their_actions():
         await c.call_tool("add_hairpin", {"hairpin": "crescendo"})
         await c.call_tool("set_clef", {"clef": "treble"})
         await c.call_tool("set_key_signature", {"fifths": 2})
+        await c.call_tool("get_key_signature", {})
+        await c.call_tool("add_grace_note", {"pitch": 60}, raise_on_error=False)
+        await c.call_tool("add_tremolo", {"slashes": 3}, raise_on_error=False)
         await c.call_tool("go_to_beginning_of_score", {})
         await c.call_tool("edit_note", {"pitch": 61})
         await c.call_tool("transpose_selected_notes", {"semitones": 1})
@@ -2345,10 +2348,10 @@ def test_remove_annotations_and_reset_numbering():
         )
         await c.call_tool(
             "add_text",
-            {"measure": 2, "text": "**", "size": 10, "italic": False},
+            {"measure": 2, "text": "**", "font_size": 10, "italic": False},
         )
         await c.call_tool(
-            "add_text", {"measure": 3, "text": "*", "size": 10, "italic": False}
+            "add_text", {"measure": 3, "text": "*", "font_size": 10, "italic": False}
         )
         await c.call_tool("add_label", {"measure": 2, "text": "Groove x7"})
         await c.call_tool("add_rehearsal_mark", {"measure": 1, "text": "Intro"})

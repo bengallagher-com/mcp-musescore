@@ -434,7 +434,14 @@ def setup_score_file_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
     async def save_score(
         score_path: Annotated[str, "Explicit existing .mscz or .mscx path"]
     ):
-        path = explicit_score_path(score_path)
+        path = explicit_score_path(score_path, must_exist=False)
+        if not path.exists():
+            result = await client.request("saveScoreAs", {"path": str(path)})
+            if not result.get("saved"):
+                raise ToolError("MuseScore did not confirm save-as: " + str(result))
+            if not path.is_file():
+                raise ToolError(f"MuseScore reported save-as but no file exists: {path}")
+            return {"success": True, "operation": "save_as", "file": str(path), "saved": True}
         resolved = await open_score_path(client, str(path))
         return {
             "success": True,
@@ -468,6 +475,14 @@ def setup_score_file_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
             "numMeasures": info.get("numMeasures"),
             "numStaves": info.get("numStaves"),
         }
+
+    @mcp.tool(
+        description="Read the current score's file path and whether it has been saved.",
+        tags={"score", "file"},
+        annotations={"readOnlyHint": True},
+    )
+    async def get_score_path():
+        return await client.request("getScorePath")
 
     @mcp.tool(
         description=(

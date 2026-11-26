@@ -24,7 +24,8 @@ Repeats, drum charts and drum notation have [their own page](drum-charts.md).
 - `get_playback_position` - Unsupported: MuseScore 4.7's plugin API does not expose the playback caret position.
 
 ## Score Files
-- `save_score(score_path)` - Save the open score through MuseScore and locate its file.
+- `save_score(score_path)` - Save the open score; a fresh `.mscz`/`.mscx` path uses Save As.
+- `get_score_path()` - Read the current score path and saved state.
 - `open_score(score_path)` - Open an explicit `.mscz` or `.mscx` score path.
 - `export_score(score_path, format, overwrite)` - Export the open score to an explicit PDF, SVG, PNG, MusicXML, or MXL path.
 
@@ -56,7 +57,10 @@ Navigation results come back as LilyPond with measure, beat and staff metadata.
 - `add_dynamic(dynamic)` - Add a dynamic such as `p`, `mf`, or `ff` at the cursor
 - `add_hairpin(hairpin)` - Add a `crescendo` or `diminuendo` across the current selection
 - `set_clef(clef)` - Add a visible `treble`, `bass`, `alto`, `tenor`, or `percussion` clef change
-- `set_key_signature(fifths, mode)` - Add a key signature from -7 to 7 fifths in `major` or `minor` mode
+- `set_key_signature(fifths, mode)` - Set one idempotent, system-wide key signature from -7 to 7 fifths in `major` or `minor` mode
+- `get_key_signature(measure)` - Read the effective key signature at a bar or the cursor
+- `add_grace_note(pitch, duration, slash, tpc)` - Add a grace note before the cursor chord, or return an unsupported error without mutation
+- `add_tremolo(slashes, kind)` - Add a read-back-verified single-chord tremolo
 - `edit_note(pitch, duration)` - Edit the pitch and/or duration of exactly one selected single-note chord
 - `transpose_selected_notes(semitones)` - Transpose notes in the current selection by a chromatic interval
 
@@ -88,7 +92,7 @@ Navigation results come back as LilyPond with measure, beat and staff metadata.
 - `set_score_header(title, subtitle, composer, lyricist, part_name, score_path)` - Tidy the title frame, e.g. subtitle "Drum chart" and a short part name ("Drums") instead of a long one that runs into the title
 - `set_end_notes(lines, heading, score_path)` - Print notes after the last bar, e.g. how the chart differs from the original, so they end up in the PDF
 - `set_song_structure(rows, heading, song, artist, score_path)` - Print the song structure (song and artist, then section, bar count, groove, fills) as a table on its own page at the end
-- `add_text(measure, text, staff, beat, size, italic, bold, color, placement, kind)` - Free text with its own look; by default a small, italic, light-grey cue above the staff, e.g. the first words of each section as a reminder for the player
+- `add_text(measure, text, staff, beat, font_size, italic, bold, color, placement, kind)` - Free text with its own look; `font_size` is the unified parameter name
 - `color_range(start_measure, end_measure, first_staff, last_staff, color, voices, start_beat, end_beat)` / `clear_color(...)` - Recolor the notes and rests themselves (grace notes such as flams included), or reset them to black
 - `clear_highlights(start_measure, end_measure, first_staff, last_staff, kinds)` - Remove highlight boxes and bands, marking boxes and labels (note colors are reset with `clear_color`)
 - `remove_annotations(start_measure, end_measure, first_staff, last_staff, kinds, contains, exact, beat)` - Remove dynamics, hairpins, clefs, key signatures, lyrics, texts, labels, rehearsal marks, tempo markings, voltas, markers (Segno, Coda, To Coda, Fine), jumps (D.C., D.S.…), chord symbols or breaks, optionally only those containing (or equal to) a given text, e.g. the `**` marks, or only what is on one beat of each bar (`beat=3`; markers, jumps, voltas and breaks have no beat and stay)
@@ -143,6 +147,7 @@ The table below is the complete public registry. The detailed descriptions above
 | `get_score` |
 | `render` |
 | `save_score` |
+| `get_score_path` |
 | `open_score` |
 | `export_score` |
 | `play_score` |
@@ -170,6 +175,9 @@ The table below is the complete public registry. The detailed descriptions above
 | `add_hairpin` |
 | `set_clef` |
 | `set_key_signature` |
+| `get_key_signature` |
+| `add_grace_note` |
+| `add_tremolo` |
 | `edit_note` |
 | `transpose_selected_notes` |
 | `insert_measure` |

@@ -67,7 +67,7 @@ await collapse_to_repeat(start=6, end=12)   # bar 6 played 7 times, bars 7-12 re
 await number_bars_as_played(exclude_from_count=[1])   # bar numbers count the repeats again
 
 # Mark the crash pattern the collapsed bar no longer shows, with a legend under the tempo
-await add_text(measure=6, text="**", size=10, italic=False, color="#000000")
+await add_text(measure=6, text="**", font_size=10, italic=False, color="#000000")
 await add_text(measure=1, text="** crash every other bar", color="#000000")
 
 # Finish the page: a tidy title and a printed summary of the changes

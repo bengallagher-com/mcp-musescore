@@ -2,7 +2,7 @@
 
 This reference describes the tools currently registered by `server.py` and the JSON actions sent to the MuseScore QML plugin. Use the Python function names when calling MCP. Use the camelCase action names only inside `processSequence`.
 
-The server currently registers 95 public tools.
+The server currently registers 99 public tools.
 
 Bars are named as printed in the score, the way the user names them: pass the number the user says, as an int or a string. A pickup bar is bar 0. A number printed on two bars (a split bar, or a section that counts from 1 again) is `"12a"` and `"12b"`; a bare `12` is then refused with a question to ask the user. A bar that isn't printed (e.g. 10 after `number_bars_as_played` jumps from 8 to 17) is refused with the score's numbering. Replies, errors and suggested tool calls use printed bars too. The `int` measure parameters below take such a bar.
 
@@ -15,7 +15,8 @@ Bars are named as printed in the score, the way the user names them: pass the nu
 | `get_musescore_capabilities` | none | Reports the connected MuseScore application version, plugin version, and boolean capabilities for known version-gated features. |
 | `get_score` | `start_measure` (default: the first bar), `end_measure: int \| None = None`, `staves: list[int] \| None = None`, `format: "lilypond" \| "json" = "lilypond"` | Reads a window of the score (16 bars by default) as LilyPond with a `% bar N` comment (the bar as printed) at every barline, or as the raw JSON analysis. The header lists the score's bars, e.g. `Bars: 0-64`; page through long scores with `start_measure`, and read only some staves of large scores with `staves`. |
 | `render` | `page: int \| None = None`, `measures: str \| None = None` (e.g. `"49-62"`, as printed) | The score as MuseScore engraves it, as a PNG image: what `get_score` cannot show, such as overlapping chord symbols, marker placement, breaks and spacing. `page` gives a whole page; `measures` crops those bars from their page at higher detail, with everything attached to them, as they stand on their systems (the other bars of those systems are left blank). Bars inside a multi-measure rest are refused. Render again after a change to check it. |
-| `save_score` | `score_path: str` | Saves the open score to this explicit existing `.mscz` or `.mscx` path after verifying score identity and shape. It never opens a Save dialog or chooses a path. |
+| `save_score` | `score_path: str` | Saves the open score; a fresh `.mscz`/`.mscx` path uses Save As and is verified on disk. |
+| `get_score_path` | none | Reads the current score path and saved state. |
 | `open_score` | `path: str` | Saves and identifies the current score, then reopens this explicit existing `.mscz` or `.mscx` path in the plugin's current window. If opening fails, the current score is reopened as a fallback. |
 | `export_score` | `path: str`, `format: "pdf" \| "svg" \| "png" \| "mxl" \| "musicxml"`, `overwrite: bool = false` | Exports through the plugin's `writeScore` route to an explicit path whose suffix matches the format. `.mscz` and `.mscx` are refused because `writeScore` cannot write MuseScore files. Existing files require `overwrite=true`. |
 
@@ -103,7 +104,7 @@ Bar ranges are as printed and inclusive. Staff ranges in these tools are 0-based
 | `highlight_notes` | `start_measure: int`, `end_measure: int \| None = None`, `first_staff: int = 0`, `last_staff: int \| None = None` (defaults to `first_staff`), `drums: list[str] \| None` (e.g. `["crash"]`, `["kick", "snare"]`, `["hi-hat"]`, `["ride"]`, `["tom"]`), `pitches: list[int] \| None`, `start_beat`, `end_beat`, `color: str = "#ffd600"`, `opacity: float = 0.45` | Full-staff-height translucent box around each matching hit (as wide as the note, taller if the note is above/below the staff); hits whose boxes would touch share one box. Use `drums`/`pitches` to pick one note of a chord, e.g. the crash. Boxes are sized to the current layout; after big layout changes, clear and re-run. |
 | `highlight_symbols` | `start_measure: int = 1`, `end_measure: int \| None = None` (end of score), `first_staff: int = 0`, `last_staff: int \| None = None`, `kinds: ["time_signatures", "repeat_barlines", "measure_repeats"]`, `mode: "highlight" \| "color" = "highlight"`, `color: str = "#a7d8f0"` (pastel light blue), `opacity: float = 0.6`, `clear: bool = false` | Highlight mode: full-staff-height box around each symbol (repeat barlines include their dots). Color mode: recolors the symbol; `clear=True` resets it to black. |
 | `highlight_markings` | `start_measure: int = 1`, `end_measure: int \| None = None` (end of score), `first_staff: int = 0`, `last_staff: int \| None = None`, `types: ["Dynamic"]` (also `StaffText`, `SystemText`, `Tempo`, `Expression`), `color`, `opacity: float = 0.55` | Translucent box behind each marking, set on the marking itself (not a style change). `get_score` lists markings under `[Markings]` (JSON: `measures[].markings`). |
-| `add_text` | `measure: int`, `text: str`, `staff: int = 0`, `beat: float \| None`, `size: float = 8`, `italic: bool = true`, `bold: bool = false`, `color: str = "#9e9e9e"`, `placement: "above" \| "below" = "above"`, `kind: "staff" \| "expression" = "staff"` | Free text with its own size, style and color. The defaults make a small italic light-grey cue (e.g. a section's first words, supplied by the user). |
+| `add_text` | `measure: int`, `text: str`, `staff: int = 0`, `beat: float \| None`, `font_size: float = 8`, `italic: bool = true`, `bold: bool = false`, `color: str = "#9e9e9e"`, `placement: "above" \| "below" = "above"`, `kind: "staff" \| "expression" = "staff"` | Free text with its own size, style and color. The unified parameter is `font_size`; `size` is rejected. |
 | `remove_annotations` | `start_measure: int = 1`, `end_measure: int \| None = None` (end of score), `first_staff: int = 0`, `last_staff: int \| None = None`, `kinds: ["texts"]` (also `labels`, `rehearsal_marks`, `tempo`, `voltas`, `markers`, `jumps`, `chord_symbols`, `breaks`), `contains: str \| None`, `exact: bool = false`, `beat: float \| None` (only that beat of each bar; markers, jumps, voltas, breaks are then left) | Removes texts and marks: `texts` = unboxed staff/expression text (`add_text`), `labels` = boxed staff text (`add_label`). `markers` = Segno, Coda, To Coda, Fine and `jumps` = D.C./D.S. jumps, on every staff (they belong to the bar); `chord_symbols` with `contains` and `exact` removes one chord by name; `breaks` removes system, page and section breaks. `contains` filters by text; `exact` requires the whole text to match (e.g. `"*"` but not `"**"`). |
 | `add_label` | `measure: int`, `text: str`, `staff: int = 0`, `background: str = "#fff2a8"`, `border: str = "#000000"` | Boxed staff text with a colored background at the start of a measure. |
 | `clear_highlights` | `start_measure: int = 1`, `end_measure: int \| None = None` (end of score), `first_staff: int = 0`, `last_staff: int \| None = None`, `kinds: ["highlights", "notes", "markings", "labels"]` | `highlights` removes boxes from `highlight_bars`/`highlight_notes`/`highlight_symbols`; `markings` the boxes behind dynamics; `labels` boxed labels; `notes` small notehead boxes from older versions. |
@@ -132,7 +133,10 @@ To compress a score: call `find_repeated_measures`, then run each passage's `app
 | `add_dynamic` | `dynamic` | Adds a dynamic such as `p`, `mf`, or `ff` at the cursor. |
 | `add_hairpin` | `hairpin` (`crescendo` or `diminuendo`) | Adds a hairpin across the current selection. |
 | `set_clef` | `clef` (`treble`, `bass`, `alto`, `tenor`, or `percussion`) | Adds a visible clef change at the cursor. |
-| `set_key_signature` | `fifths`, `mode` (`major` or `minor`) | Adds a key signature at the cursor. |
+| `set_key_signature` | `fifths`, `mode` (`major` or `minor`) | Sets one idempotent, system-wide key signature at the cursor. |
+| `get_key_signature` | `measure: int \| None` | Reads the effective key signature at a bar or cursor. |
+| `add_grace_note` | `pitch`, `duration`, `slash`, `tpc` | Adds a grace note before the cursor chord, or returns an unsupported error without mutation. |
+| `add_tremolo` | `slashes: int`, `kind` | Adds a read-back-verified single-chord tremolo. |
 | `edit_note` | `pitch`, `duration` | Edits exactly one selected single-note chord; at least one value is required. |
 | `transpose_selected_notes` | `semitones` | Transposes notes in the current selection chromatically. Instrument transposition XML is not changed. |
 | `remove_articulations` | range, `symbols = ["half_open", "open", "closed"]`, `drums`/`pitches` | Removes those articulations. |
@@ -171,7 +175,7 @@ The currently accepted inner actions are:
 
 ```text
 getScore, addNote, addTie, addTiedNote, addRest, addTuplet, addLyrics, addDynamic, addHairpin,
-setClef, setKeySignature, editNote, transposeSelectedNotes, addInstrument,
+setClef, setKeySignature, getKeySignature, addGraceNote, addTremolo, editNote, transposeSelectedNotes, addInstrument,
 setStaffMute, setInstrumentSound, getStaffMetadata, setStaffVisibility, listParts,
 appendMeasure, deleteSelection, getCursorInfo,
 goToMeasure, nextElement, prevElement, selectCurrentMeasure, insertMeasure,

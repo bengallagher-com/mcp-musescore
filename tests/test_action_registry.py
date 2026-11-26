@@ -27,6 +27,8 @@ MOCK_GAPS = {
     "setStaffMute",
     "setInstrumentSound",
     "syncStateToSelection",
+    "saveScoreAs",
+    "getScorePath",
 }
 """Plugin commands the mock does not implement yet. Tests of them run against
 the real plugin only.

@@ -480,7 +480,7 @@ def setup_formatting_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
             Optional[float],
             "Beat within the bar (1-based, fractions allowed). Defaults to the start of the bar.",
         ] = None,
-        size: Annotated[float, "Font size in points"] = 8,
+        font_size: Annotated[float, "Font size in points"] = 8,
         italic: Annotated[bool, "Italic text"] = True,
         bold: Annotated[bool, "Bold text"] = False,
         color: Annotated[
@@ -499,7 +499,7 @@ def setup_formatting_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
             "measure": bars.position(measure),
             "text": text,
             "staff": staff,
-            "fontSize": size,
+            "fontSize": font_size,
             "italic": italic,
             "bold": bold,
             "color": color,

@@ -25,20 +25,34 @@ MuseScore {
         try {
             var command = JSON.parse(message);
             var result = processCommand(command);
-            api.websocketserver.send(clientId, JSON.stringify({
-                status: "success",
-                result: result
-            }));
+            if (result && result.error !== undefined) {
+                api.websocketserver.send(clientId, JSON.stringify({
+                    status: "error",
+                    error: { code: result.code || "HANDLER_ERROR", message: String(result.error), action: command.action },
+                    result: result
+                }));
+            } else {
+                api.websocketserver.send(clientId, JSON.stringify({ status: "success", result: result }));
+            }
         } catch (e) {
             console.log("Error processing command: " + e.toString());
             api.websocketserver.send(clientId, JSON.stringify({
                 status: "error",
+                error: { code: "DISPATCH_ERROR", message: e.toString() },
                 message: e.toString()
             }));
         }
     }
 
     function processCommand(command) {
+        try {
+            return processCommandUnsafe(command);
+        } catch (e) {
+            return { ok: false, step: command && command.action ? command.action : "unknown", error: e.toString() };
+        }
+    }
+
+    function processCommandUnsafe(command) {
         console.log("Processing command: " + command.action);
         
         switch(command.action) {
@@ -84,6 +98,9 @@ MuseScore {
             case "addHairpin":              return addHairpin(command.params);
             case "setClef":                 return setClef(command.params);
             case "setKeySignature":         return setKeySignature(command.params);
+            case "getKeySignature":         return getKeySignature(command.params);
+            case "addGraceNote":            return addGraceNote(command.params);
+            case "addTremolo":              return addTremolo(command.params);
             case "editNote":                return editNote(command.params);
             case "transposeSelectedNotes":  return transposeSelectedNotes(command.params);
 
@@ -143,7 +160,9 @@ MuseScore {
             // Score files & parts
             case "scoreFileInfo":           return scoreFileInfo();
             case "ensureScoreId":           return ensureScoreId(command.params);
-            case "saveScore":               return saveScore();
+            case "saveScore":               return saveScore(command.params);
+            case "saveScoreAs":             return saveScoreAs(command.params);
+            case "getScorePath":            return getScorePath();
             case "exportScore":             return exportScore(command.params);
             case "openScore":               return openScore(command.params);
             case "reopenScore":             return reopenScore(command.params);
@@ -310,6 +329,57 @@ MuseScore {
             return tpcNames[tpc];
         }
         return "Unknown";
+    }
+
+    function tpcForLetter(letter, accidental) {
+        var naturalTpc = { C: 14, G: 15, D: 16, A: 17, E: 18, B: 19, F: 13 }[letter];
+        return naturalTpc + 7 * accidental;
+    }
+
+    function keyNameFor(fifths, mode) {
+        var major = ["Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#"];
+        var minor = ["Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#", "G#", "D#", "A#"];
+        return (mode === 1 ? minor : major)[fifths + 7] || "C";
+    }
+
+    function keyStateAt(tick, staffIdx) {
+        var state = { fifths: 0, mode: 0 };
+        var cursor = createCursor({ startTick: 0, startStaff: staffIdx || 0 });
+        var segment = cursor.segment;
+        while (segment && segment.tick <= tick) {
+            var key = segment.elementAt((staffIdx || 0) * 4);
+            if (key && key.name === "KeySig") {
+                if (typeof key.key !== "undefined") state.fifths = key.key;
+                if (typeof key.mode !== "undefined") state.mode = key.mode;
+            }
+            segment = segment.next;
+        }
+        return state;
+    }
+
+    function keyAwareTpc(pitch, tick, staffIdx) {
+        var explicit = arguments.length > 3 ? arguments[3] : null;
+        if (explicit !== null && explicit !== undefined) return explicit;
+        var state = keyStateAt(tick, staffIdx);
+        var tonic = keyNameFor(state.fifths, state.mode);
+        var tonicLetter = tonic.charAt(0);
+        var letters = ["C", "D", "E", "F", "G", "A", "B"];
+        var tonicPc = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[tonicLetter];
+        var scale = [0, 2, 4, 5, 7, 9, 11];
+        var letterIndex = letters.indexOf(tonicLetter);
+        var minorOffset = state.mode === 1 ? 3 : 0;
+        var targetPc = ((pitch % 12) + 12) % 12;
+        var best = null;
+        for (var i = 0; i < 7; i++) {
+            var li = (letterIndex + i) % 7;
+            var naturalPc = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[letters[li]];
+            var diff = ((targetPc - naturalPc) + 18) % 12 - 6;
+            if (diff > 2) diff -= 12;
+            if (diff < -2) diff += 12;
+            var score = Math.abs(diff) + (i === 0 ? 0.25 : 0);
+            if (!best || score < best.score) best = { letter: letters[li], accidental: diff, score: score };
+        }
+        return tpcForLetter(best.letter, best.accidental);
     }
 
     function getDurationName(duration) {
@@ -561,10 +631,11 @@ MuseScore {
              "addDynamic", "addHairpin", "setClef", "setKeySignature", "editNote", "transposeSelectedNotes",
             "selectMeasures", "setRepeatBarlines", "addVolta", "colorRange", "deleteMeasures",
              "setStyle", "setLayout", "getLayout", "addRehearsalMark", "addMarker", "setChordSymbol", "moveChordSymbol", "addBreak", "setMeasuresPerSystem", "findElements", "setProperties", "setMeasureStretch", "addSectionCounts", "removeParts", "addHighlight", "addLabel", "clearHighlights",
-            "highlightNotes", "highlightMarkings", "highlightSymbols",
-            "setMeasureNumbering", "numberAsPlayed", "addText", "removeAnnotations",
-            "addArticulation", "removeArticulations", "ghostNotes", "beamOverRests"
-        ];
+             "highlightNotes", "highlightMarkings", "highlightSymbols",
+             "setMeasureNumbering", "numberAsPlayed", "addText", "removeAnnotations",
+             "addArticulation", "removeArticulations", "ghostNotes", "beamOverRests"
+             ,"getKeySignature", "addGraceNote", "addTremolo"
+         ];
 
         try {
             for (var i = 0; i < params.sequence.length; i++) {
@@ -990,6 +1061,22 @@ MuseScore {
             // Melody is the default. Pass addToChord: true to stack a pitch on the current chord.
             var addToChord = params.addToChord === true;
             cursor.addNote(params.pitch, addToChord);
+            var writtenTpc = params.tpc;
+            if (writtenTpc === undefined && params.spelling !== undefined) {
+                var spelling = String(params.spelling).toUpperCase();
+                var letter = spelling.charAt(0);
+                var accidental = (spelling.match(/#/g) || []).length - (spelling.match(/B/g) || []).length;
+                var explicitTpc = {C: 14, G: 15, D: 16, A: 17, E: 18, B: 19, F: 13}[letter];
+                if (explicitTpc === undefined) return { error: "Invalid spelling: " + params.spelling };
+                writtenTpc = explicitTpc + accidental * 7;
+            }
+            var writtenChord = createCursor({ startTick: selectionState.startTick, startStaff: cursor.staffIdx, voice: cursor.voice }).element;
+            if (writtenChord && writtenChord.notes && writtenChord.notes.length) {
+                var writtenNote = writtenChord.notes[writtenChord.notes.length - 1];
+                if (writtenTpc === undefined) writtenTpc = keyAwareTpc(params.pitch, selectionState.startTick, cursor.staffIdx);
+                writtenNote.tpc1 = writtenTpc;
+                writtenNote.tpc2 = writtenTpc;
+            }
             var startTick = selectionState.startTick;
             var staffIdx = cursor.staffIdx;
 
@@ -1477,15 +1564,18 @@ MuseScore {
         if (expected >= before) return { error: "A score must keep at least one measure" };
 
         var mmRests = curScore.style ? curScore.style.value("createMultiMeasureRests") : false;
-        if (mmRests) {
-            setStyle({ key: "createMultiMeasureRests", value: false });
-            range = measureRange({ startMeasure: params.startMeasure, endMeasure: params.endMeasure });
+        try {
+            if (mmRests) {
+                setStyle({ key: "createMultiMeasureRests", value: false });
+                range = measureRange({ startMeasure: params.startMeasure, endMeasure: params.endMeasure });
+            }
+            selectMeasureRange(range);
+            cmd("time-delete");
+        } finally {
+            curScore.selection.clear();
+            selectionState = { startStaff: 0, endStaff: 1, startTick: 0, voice: 0, elements: {} };
+            if (mmRests) setStyle({ key: "createMultiMeasureRests", value: true });
         }
-        selectMeasureRange(range);
-        cmd("time-delete");
-        curScore.selection.clear();
-        selectionState = { startStaff: 0, endStaff: 1, startTick: 0, voice: 0, elements: {} };
-        if (mmRests) setStyle({ key: "createMultiMeasureRests", value: true });
 
         var deleted = before - curScore.nmeasures;
         if (deleted !== expected) {
@@ -1666,11 +1756,75 @@ MuseScore {
         }
         return executeWithUndo(function() {
             var cursor = notationCursor();
-            var key = newElement(Element.KEYSIG);
-            key.key = params.fifths;
-            if (params.mode !== undefined) key.mode = params.mode === "minor" ? 1 : 0;
-            cursor.add(key);
-            return { success: true, message: "Key signature set to " + params.fifths + " fifths" };
+            var tick = cursor.tick;
+            var mode = params.mode === "minor" ? 1 : 0;
+            for (var s = 0; s < curScore.nstaves; s++) {
+                var existing = createCursor({ startTick: tick, startStaff: s }).element;
+                if (existing && existing.name === "KeySig") removeElement(existing);
+                var key = newElement(Element.KEYSIG);
+                key.key = params.fifths;
+                key.mode = mode;
+                createCursor({ startTick: tick, startStaff: s }).add(key);
+            }
+            var read = keyStateAt(tick, 0);
+            if (read.fifths !== params.fifths || read.mode !== mode) throw new Error("Key signature read-back did not match the requested value");
+            return { success: true, fifths: read.fifths, mode: mode === 1 ? "minor" : "major", startTick: tick };
+        });
+    }
+
+    function getKeySignature(params) {
+        if (!curScore) return { error: "No score open" };
+        var tick = selectionState.startTick || 0;
+        if (params && params.measure !== undefined) {
+            var range = measureRange({ startMeasure: params.measure });
+            if (!range.valid) return range;
+            tick = range.startTick;
+        }
+        var state = keyStateAt(tick, 0);
+        return { success: true, fifths: state.fifths, mode: state.mode === 1 ? "minor" : "major", startTick: tick };
+    }
+
+    function addGraceNote(params) {
+        var validation = validateParams(params, ["pitch", "duration"]);
+        if (!validation.valid) return validation;
+        if (!params.duration.numerator || !params.duration.denominator) return { error: "Duration must be specified as { numerator: int, denominator: int }" };
+        return executeWithUndo(function() {
+            if (typeof Element.CHORD === "undefined" || !Element.CHORD) return { error: "Grace-note construction is unavailable in this MuseScore plugin API" };
+            var cursor = notationCursor();
+            var chord = cursor.element;
+            if (!chord || chord.name !== "Chord") return { error: "A grace note requires a main chord at the cursor" };
+            var grace = newElement(Element.CHORD);
+            grace.duration = fraction(params.duration.numerator, params.duration.denominator);
+            grace.durationType = params.duration.denominator === 8 ? DurationType.EIGHTH : DurationType.SIXTEENTH;
+            grace.grace = true;
+            grace.acciaccatura = params.slash !== false;
+            var note = newElement(Element.NOTE);
+            note.pitch = params.pitch;
+            note.tpc1 = params.tpc !== undefined ? params.tpc : keyAwareTpc(params.pitch, cursor.tick, cursor.staffIdx);
+            note.tpc2 = note.tpc1;
+            grace.add(note);
+            if (typeof chord.addGraceNote !== "function") return { error: "MuseScore plugin API does not expose chord.addGraceNote" };
+            chord.addGraceNote(grace);
+            var check = createCursor({ startTick: cursor.tick, startStaff: cursor.staffIdx }).element;
+            if (!check || !check.graceNotes || !check.graceNotes.length) throw new Error("Grace note read-back was empty");
+            return { success: true, pitch: params.pitch, slash: params.slash !== false, graceNotes: check.graceNotes.length };
+        });
+    }
+
+    function addTremolo(params) {
+        var validation = validateParams(params, ["slashes"]);
+        if (!validation.valid) return validation;
+        if (params.slashes < 1 || params.slashes > 3 || params.slashes !== Math.floor(params.slashes)) return { error: "slashes must be an integer from 1 to 3" };
+        return executeWithUndo(function() {
+            var cursor = notationCursor();
+            var chord = cursor.element;
+            if (!chord || chord.name !== "Chord") return { error: "A tremolo requires a chord at the cursor" };
+            var tremolo = newElement(Element.TREMOLO_SINGLE_CHORD);
+            tremolo.subtype = ["", "r8", "r16", "r32"][params.slashes];
+            chord.add(tremolo);
+            var check = createCursor({ startTick: cursor.tick, startStaff: cursor.staffIdx }).element;
+            if (!check || !check.tremoloSingleChord) throw new Error("Tremolo read-back was empty");
+            return { success: true, slashes: params.slashes, kind: params.kind || "single" };
         });
     }
 
@@ -2446,14 +2600,16 @@ MuseScore {
         return executeWithUndo(function() {
             var cursor = createCursor({ startTick: range.startTick, startStaff: staff });
             var text = newElement(params.kind === "expression" ? Element.EXPRESSION : Element.STAFF_TEXT);
-            text.text = params.text;
-            if (params.fontSize) text.fontSize = params.fontSize;
-            if (params.bold !== undefined || params.italic !== undefined) {
-                text.fontStyle = (params.bold ? 1 : 0) | (params.italic ? 2 : 0);
-            }
-            if (params.color) text.color = params.color;
-            if (params.placement) text.placement = params.placement === "below" ? 1 : 0;
             cursor.add(text);
+            text.text = params.text;
+            try { if (params.fontSize !== undefined) text.fontSize = params.fontSize; } catch (e) { throw new Error("fontSize: " + e); }
+            try {
+                if (params.bold !== undefined || params.italic !== undefined) text.fontStyle = (params.bold ? 1 : 0) | (params.italic ? 2 : 0);
+                if (params.color) text.color = params.color;
+                if (params.placement) text.placement = params.placement === "below" ? 1 : 0;
+            } catch (e) { throw new Error("text styling: " + e); }
+            var found = matchingElements({ startMeasure: params.measure, endMeasure: params.measure, startStaff: staff, endStaff: staff + 1, kinds: ["texts"], contains: params.text, exact: true });
+            if (found.error || !found.length) throw new Error("Text read-back was empty");
             return { success: true, message: "Text '" + params.text + "' added at measure " + params.measure + ", staff " + staff };
         });
     }
@@ -3598,10 +3754,28 @@ MuseScore {
         return { success: true, scoreId: id, created: true };
     }
 
-    function saveScore() {
+    function saveScore(params) {
         if (!curScore) return { error: "No score open" };
+        if (params && params.path && (!curScore.fileName || curScore.fileName !== params.path)) return saveScoreAs(params);
         cmd("file-save");
-        return { success: true, message: "Score saved" };
+        return { success: true, message: "Score saved", path: curScore.fileName || "" };
+    }
+
+    function getScorePath() {
+        if (!curScore) return { error: "No score open" };
+        return { success: true, path: curScore.fileName || "", saved: !!curScore.fileName };
+    }
+
+    function saveScoreAs(params) {
+        if (!curScore) return { error: "No score open" };
+        var validation = validateParams(params, ["path"]);
+        if (!validation.valid) return validation;
+        if (!curScore.saveAs || typeof curScore.saveAs !== "function") return { error: "MuseScore plugin API does not expose saveAs" };
+        var path = String(params.path);
+        if (!/\.mscz$|\.mscx$/i.test(path)) return { error: "Save path must end in .mscz or .mscx" };
+        if (!curScore.saveAs(path)) return { error: "MuseScore could not save " + path };
+        if (String(curScore.fileName || "") !== path) return { error: "Save-as read-back path did not match " + path };
+        return { success: true, path: path, saved: true, message: "Score saved as " + path };
     }
 
     // Export a copy without saving the score (no Save dialog, no corruption check). writeScore() works for

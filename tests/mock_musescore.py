@@ -728,12 +728,34 @@ class MockMuseScore:
         if mode not in ("major", "minor"):
             return {"error": "Key signature mode must be 'major' or 'minor'"}
         self._mutating()
+        self.score.notation = [n for n in self.score.notation if not (n["name"] == "KeySig" and n["startTick"] == self.score.cursor_tick)]
         self.score.notation.append({
             "name": "KeySig", "text": str(params["fifths"]),
             "fifths": params["fifths"], "mode": mode,
-            "staff": self.score.cursor_staff, "startTick": self.score.cursor_tick,
+            "staff": 0, "startTick": self.score.cursor_tick,
         })
         return {"success": True, "message": f"Key signature set to {params['fifths']} fifths"}
+
+    def _do_getKeySignature(self, params):
+        tick = self.score.cursor_tick
+        if params.get("measure") is not None:
+            tick = (params["measure"] - 1) * self.score.measure_ticks
+        keys = [n for n in self.score.notation if n["name"] == "KeySig" and n["startTick"] <= tick]
+        key = max(keys, key=lambda n: n["startTick"]) if keys else {"fifths": 0, "mode": "major", "startTick": 0}
+        return {"success": True, "fifths": key.get("fifths", 0), "mode": key.get("mode", "major"), "startTick": key.get("startTick", 0)}
+
+    def _do_addGraceNote(self, params):
+        return {"error": "Grace-note construction is unavailable in the mock plugin"}
+
+    def _do_addTremolo(self, params):
+        if params.get("slashes") not in (1, 2, 3):
+            return {"error": "slashes must be an integer from 1 to 3"}
+        chords = [e for e in self.score.elements[self.score.cursor_staff] if e["name"] == "Chord" and e["startTick"] == self.score.cursor_tick]
+        if not chords:
+            return {"error": "A tremolo requires a chord at the cursor"}
+        self._mutating()
+        chords[0]["tremolo"] = params["slashes"]
+        return {"success": True, "slashes": params["slashes"], "kind": params.get("kind", "single")}
 
     def _selected_chords(self):
         return [

@@ -1,6 +1,6 @@
 """Core notation editing tools for MuseScore MCP."""
 
-from typing import Annotated, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastmcp import FastMCP
 
@@ -42,6 +42,40 @@ def setup_notation_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
         mode: Annotated[str, "Key mode: major or minor"] = "major",
     ):
         return await client.request("setKeySignature", {"fifths": fifths, "mode": mode})
+
+    @mcp.tool(
+        description="Read the effective key signature at a bar or at the current cursor, including fifths and mode.",
+        tags={"notation", "score"},
+        annotations={"readOnlyHint": True},
+    )
+    async def get_key_signature(measure: Annotated[Optional[int], "1-based bar; omitted reads the cursor"] = None):
+        params = {} if measure is None else {"measure": measure}
+        return await client.request("getKeySignature", params)
+
+    @mcp.tool(
+        description="Add an acciaccatura or appoggiatura grace note before the chord at the cursor.",
+        tags={"notation", "notes"},
+    )
+    async def add_grace_note(
+        pitch: Annotated[int, "MIDI pitch value (0-127)"],
+        duration: Annotated[dict, 'Grace duration as {"numerator": int, "denominator": int}'] = {"numerator": 1, "denominator": 16},
+        slash: Annotated[bool, "Use a slash for an acciaccatura"] = True,
+        tpc: Annotated[Optional[int], "Optional MuseScore tonal pitch class spelling"] = None,
+    ):
+        params = {"pitch": pitch, "duration": duration, "slash": slash}
+        if tpc is not None:
+            params["tpc"] = tpc
+        return await client.request("addGraceNote", params)
+
+    @mcp.tool(
+        description="Add a single-chord tremolo to the selected chord. slashes is 1, 2, or 3.",
+        tags={"notation"},
+    )
+    async def add_tremolo(
+        slashes: Annotated[int, "Number of tremolo slashes (1-3)"],
+        kind: Annotated[Literal["single", "double", "triple", "fingered", "unmeasured"], "Tremolo kind"] = "single",
+    ):
+        return await client.request("addTremolo", {"slashes": slashes, "kind": kind})
 
     @mcp.tool(
         description="Edit the pitch and/or duration of the single selected note or chord.",

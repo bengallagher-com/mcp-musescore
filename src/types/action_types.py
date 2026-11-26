@@ -35,6 +35,8 @@ class addNoteParams(TypedDict):
     advanceCursorAfterAction: bool
     addToChord: NotRequired[bool]
     voice: NotRequired[int]
+    tpc: NotRequired[int]
+    spelling: NotRequired[str]
 
 
 class addNoteAction(TypedDict):
@@ -132,6 +134,33 @@ class setKeySignatureParams(TypedDict):
 class setKeySignatureAction(TypedDict):
     action: Literal["setKeySignature"]
     params: setKeySignatureParams
+
+
+class getKeySignatureAction(TypedDict):
+    action: Literal["getKeySignature"]
+    params: Dict[str, Any]
+
+
+class addGraceNoteParams(TypedDict):
+    pitch: int
+    duration: Dict[Literal["numerator", "denominator"], int]
+    slash: NotRequired[bool]
+    tpc: NotRequired[int]
+
+
+class addGraceNoteAction(TypedDict):
+    action: Literal["addGraceNote"]
+    params: addGraceNoteParams
+
+
+class addTremoloParams(TypedDict):
+    slashes: int
+    kind: NotRequired[Literal["single", "double", "triple", "fingered", "unmeasured"]]
+
+
+class addTremoloAction(TypedDict):
+    action: Literal["addTremolo"]
+    params: addTremoloParams
 
 
 class editNoteParams(TypedDict):
@@ -783,6 +812,9 @@ ActionSequence = List[
     | addHairpinAction
     | setClefAction
     | setKeySignatureAction
+    | getKeySignatureAction
+    | addGraceNoteAction
+    | addTremoloAction
     | editNoteAction
     | transposeSelectedNotesAction
     | addInstrumentAction

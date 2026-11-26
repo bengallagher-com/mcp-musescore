@@ -42,6 +42,9 @@ def unwrap_result(response: dict) -> dict:
         ToolError: If the reply reports an error, or has no result dictionary.
     """
     if response.get("status") == "error" or "error" in response:
+        structured = response.get("error")
+        if isinstance(structured, dict):
+            raise ToolError(structured.get("message") or str(structured))
         raise ToolError(
             response.get("message")
             or response.get("error")
