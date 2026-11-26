@@ -40,7 +40,7 @@ These come from the user's feedback on earlier charts. Follow them unless the us
 - Keep going on your own. The only planned stop is the approval round in step 1. If a tool fails, read its message and fix the cause (e.g. reconnect, retry once, use the fallback it names) instead of stopping with a menu of options. Ask the user only when no tool can do the step, and then ask one direct question. If `make_part_score` fails (e.g. a MuseScore older than 4.7), ask the user to delete the other instruments in the Instruments panel, then continue.
 - Don't pass `score_path` to file-edit tools (`simplify_roll`, `set_score_header`, `set_end_notes`, `set_song_structure`, `apply_measure_repeats`, `restore_backup`): they find the open score's own file by its score ID. If one refuses ("is not the file of the score open", "Could not find the saved file"), stop and tell the user; never point it at another file.
 - Never run test edits on the user's chart. `delete_measures` works with multi-measure rests on and reports an error if MuseScore deleted fewer bars than asked; then ask the user to select the bars and press Ctrl+Del.
-- Collapsing, repeat barlines and play-count numbering need MuseScore 4.6+.
+- Collapsing, repeat barlines and play-count numbering need MuseScore 4.7+.
 
 ## Finishing a chart made earlier
 
