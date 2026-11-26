@@ -441,7 +441,7 @@ def setup_formatting_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
         types: Annotated[
             List[
                 Literal[
-                    "Dynamic", "StaffText", "SystemText", "Tempo", "Expression"
+                    "Dynamic", "Hairpin", "Clef", "KeySig", "StaffText", "SystemText", "Tempo", "Expression"
                 ]
             ],
             "Kinds of markings to highlight",
@@ -540,7 +540,7 @@ def setup_formatting_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
 
     @mcp.tool(
         description=(
-            "Find chord symbols, markers (Segno, Coda, To Coda, Fine), jumps, texts, boxed labels, rehearsal marks "
+            "Find chord symbols, dynamics, hairpins, clefs, key signatures, lyrics, markers (Segno, Coda, To Coda, Fine), jumps, texts, boxed labels, rehearsal marks "
             "and tempo markings in a range of bars (the whole score by default), with what set_properties can "
             "change: placement ('above'/'below'), align ('left'/'center'/'right'), fontSize (points) and offset "
             "([x, y] in staff spaces from where MuseScore puts it, y downwards). Use it to see what set_properties "
@@ -716,14 +716,14 @@ def setup_formatting_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
         kinds: Annotated[
             List[
                 Literal[
-                    "texts",
+                    "dynamics", "hairpins", "clefs", "key_signatures", "lyrics", "texts",
                     "labels",
                     "rehearsal_marks",
                     "tempo",
                     "voltas",
                     "markers",
                     "jumps",
-                    "chord_symbols",
+                    "chord_symbols", "dynamics", "hairpins", "clefs", "key_signatures", "lyrics",
                     "breaks",
                 ]
             ],

@@ -8,6 +8,7 @@ from src.utils.repetition import (
     measure_fingerprint,
     staff_fingerprints,
 )
+from src.utils.score_semantics import beat_number, beat_ticks, measure_at_tick
 from src.utils.sections import find_sections
 
 BAR = 1920
@@ -65,6 +66,18 @@ def test_fingerprint_ignores_position_in_score_and_lyrics():
     assert measure_fingerprint(first, 0) != measure_fingerprint(
         bar_elements(1, "B"), 0
     )
+
+
+def test_score_semantics_uses_the_measure_time_signature():
+    measure = {
+        "measure": 2,
+        "startTick": 1920,
+        "durationTicks": 1440,
+        "timeSignature": {"numerator": 6, "denominator": 8},
+    }
+    assert beat_ticks(measure) == 240
+    assert beat_number(measure, 1920 + 720) == 4
+    assert measure_at_tick([measure], 2000) is measure
 
 
 def test_one_bar_repeat_on_one_staff_only():

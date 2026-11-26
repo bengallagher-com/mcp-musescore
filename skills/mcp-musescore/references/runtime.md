@@ -6,7 +6,9 @@
 
 ```text
 fastmcp>=4.1,<5
+pillow>=11
 pydantic>=2.12
+pypdfium2>=4.30
 websockets>=14
 ```
 
@@ -30,7 +32,7 @@ Set `MCP_MUSESCORE_DIR` to override the default `~/Downloads/mcp-musescore` loca
 
 ## Repository CLI
 
-The upstream README documents `fastmcp dev inspector server.py` and `fastmcp inspect server.py` for development/inspection. Use those only when the user asks to inspect the MCP server itself. They do not start the MuseScore QML plugin and do not replace calls to the registered score tools.
+The repository documents `fastmcp dev inspector server.py` and `fastmcp inspect server.py` for development/inspection. Use those only when the user asks to inspect the MCP server itself. They do not start the MuseScore QML plugin and do not replace calls to the registered score tools.
 
 ## Verification script
 

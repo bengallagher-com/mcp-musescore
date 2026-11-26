@@ -48,3 +48,34 @@ def setup_style_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
             )
             applied[key] = result["value"]
         return applied
+
+    @mcp.tool(
+        description="Read layout-related MuseScore style keys. Unknown keys are returned separately; this does not guess unsupported page settings.",
+        tags={"style", "layout"},
+    )
+    async def get_layout(
+        keys: Annotated[List[str], "Layout style keys to read"] = [
+            "pageWidth",
+            "pageHeight",
+            "staffDistance",
+            "systemDistance",
+            "minMeasureWidth",
+        ],
+    ) -> Dict[str, Any]:
+        result = await client.request("getLayout", {"keys": keys})
+        return {"styles": result["styles"], "unknown": result["unknown"]}
+
+    @mcp.tool(
+        description="Change layout-related MuseScore style keys using the same validated keys as set_style. Unknown keys are refused.",
+        tags={"style", "layout"},
+    )
+    async def set_layout(
+        styles: Annotated[Dict[str, Any], "Layout style keys and values"],
+    ) -> Dict[str, Any]:
+        applied = {}
+        for key, value in styles.items():
+            result = await client.request(
+                "setLayout", {"styles": {key: value}}
+            )
+            applied[key] = result["value"]
+        return applied

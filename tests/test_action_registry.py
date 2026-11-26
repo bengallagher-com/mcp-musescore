@@ -66,6 +66,11 @@ def test_every_registered_step_is_a_plugin_command():
     assert set(SEQUENCE_STEPS) <= plugin_commands()
 
 
+def test_capabilities_is_a_plugin_command_but_not_a_sequence_step():
+    assert "getCapabilities" in plugin_commands()
+    assert "getCapabilities" not in SEQUENCE_STEPS
+
+
 def test_the_mock_implements_every_plugin_command_but_the_known_gaps():
     plugin, mock = plugin_commands(), mock_commands()
     assert mock <= plugin, f"the plugin has no {sorted(mock - plugin)}"
@@ -83,6 +88,89 @@ def test_the_mock_refuses_a_parameter_no_step_type_names():
     )
     assert reply["status"] == "error"
     assert "bar" in reply["message"]
+
+
+def documented_tools(path):
+    """Return tool names in either Markdown reference format."""
+    text = (ROOT / path).read_text(encoding="utf-8")
+    return set(re.findall(r"(?:^\||^- ) `([A-Za-z][A-Za-z0-9_]*)`", text, re.M))
+
+
+def documented_sequence_actions():
+    text = (ROOT / "skills/mcp-musescore/references/tools.md").read_text(
+        encoding="utf-8"
+    )
+    block = re.search(
+        r"The currently accepted inner actions are:\s*```text\s*(.*?)```",
+        text,
+        re.S,
+    )
+    assert block, "sequence action list not found in the skill reference"
+    return set(re.findall(r"\b[A-Za-z][A-Za-z0-9]+\b", block.group(1)))
+
+
+def test_skill_documents_exactly_the_sequence_actions():
+    assert documented_sequence_actions() == set(SEQUENCE_STEPS) | {
+        "processSequence"
+    }
+
+
+def test_tool_references_have_exactly_the_registered_tools():
+    async def names():
+        async with Client(server.mcp) as client:
+            return {tool.name for tool in await client.list_tools()}
+
+    registered = asyncio.run(names())
+    for path in ("docs/tools.md", "skills/mcp-musescore/references/tools.md"):
+        assert documented_tools(path) == registered, path
+
+
+def test_skill_tool_count_matches_the_registered_tools():
+    text = (ROOT / "skills/mcp-musescore/references/tools.md").read_text(
+        encoding="utf-8"
+    )
+    declared = re.search(r"currently registers (\d+) public tools", text)
+    assert declared, "public tool count not found in the skill reference"
+
+    async def count():
+        async with Client(server.mcp) as client:
+            return len(await client.list_tools())
+
+    assert int(declared.group(1)) == asyncio.run(count())
+
+
+def test_mock_supported_public_wrappers_are_exercised():
+    """Keep the mock-backed integration suite from silently losing coverage."""
+    async def names():
+        async with Client(server.mcp) as client:
+            return {tool.name for tool in await client.list_tools()}
+
+    registered = asyncio.run(names())
+    mock_actions = mock_commands()
+    public = {
+        name
+        for name in registered
+        if name != "processSequence"
+        and "_" in name
+        and (camel := name.split("_"))
+        and (camel[0] + "".join(part.title() for part in camel[1:]))
+        in mock_actions
+    }
+    integration = (ROOT / "tests/test_integration.py").read_text(
+        encoding="utf-8"
+    )
+    playback = (ROOT / "tests/test_playback.py").read_text(encoding="utf-8")
+    integration += playback
+    covered = {
+        match.group(1)
+        for match in re.finditer(
+            r'call_tool\(\s*["\']([a-z][a-z0-9_]*)', integration
+        )
+    }
+    assert public <= covered, (
+        "uncovered mock-backed wrappers: "
+        f"{sorted(public - covered)}"
+    )
 
 
 @pytest.mark.parametrize(

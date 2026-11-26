@@ -12,6 +12,8 @@ from src.tools import (
     setup_formatting_tools,
     setup_navigation_tools,
     setup_notes_measures_tools,
+    setup_notation_tools,
+    setup_playback_tools,
     setup_render_tools,
     setup_score_file_tools,
     setup_sequence_tools,
@@ -37,6 +39,8 @@ client = MuseScoreClient()
 setup_connection_tools(mcp, client)
 setup_navigation_tools(mcp, client)
 setup_notes_measures_tools(mcp, client)
+setup_notation_tools(mcp, client)
+setup_playback_tools(mcp, client)
 setup_staff_instruments_tools(mcp, client)
 setup_time_tempo_tools(mcp, client)
 setup_sequence_tools(mcp, client)

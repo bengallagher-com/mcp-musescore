@@ -7,6 +7,7 @@ from fastmcp.exceptions import ToolError
 
 from ..bars import BAR_HELP, Bar, bar_numbers
 from ..client import MuseScoreClient
+from ..utils.score_semantics import beat_number, measure_at_tick
 
 
 def setup_navigation_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
@@ -53,24 +54,15 @@ def setup_navigation_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
 
             if "startTick" in sel:
                 tick = sel["startTick"]
-                # Default math fallback
+                # Default math fallback for legacy plugin replies without measures.
                 measure_num = (tick // 1920) + 1
                 beat_num = ((tick % 1920) // 480) + 1
 
                 if "measures" in score_info:
                     measures = score_info["measures"]
-                    # Sort and find
-                    measures = sorted(
-                        measures, key=lambda m: m.get("startTick", 0)
-                    )
-                    current_m = measures[0] if measures else {}
-                    for i, m in enumerate(measures):
-                        if m.get("startTick", 0) > tick:
-                            break
-                        current_m = m
+                    current_m = measure_at_tick(measures, tick) or {}
                     measure_num = current_m.get("measure", measure_num)
-                    m_start = current_m.get("startTick", 0)
-                    beat_num = (max(0, tick - m_start) // 480) + 1
+                    beat_num = beat_number(current_m, tick)
 
                 if bars and 1 <= measure_num <= len(bars.labels):
                     meta.append(f"Bar: {bars.label(measure_num)}")

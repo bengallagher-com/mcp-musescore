@@ -53,3 +53,31 @@ def setup_staff_instruments_tools(
             "setInstrumentSound",
             {"staff": staff, "instrumentId": instrument_id},
         )
+
+    @mcp.tool(
+        description="Read the metadata MuseScore exposes for one staff, including part name, short name, instrument ID, drum status, and visibility.",
+        tags={"staff", "metadata"},
+    )
+    async def get_staff_metadata(
+        staff: Annotated[int, "Staff number (0-based)"],
+    ):
+        return await client.request("getStaffMetadata", {"staff": staff})
+
+    @mcp.tool(
+        description="Show or hide one staff in the score. This changes notation visibility only and does not mute playback.",
+        tags={"staff", "layout"},
+    )
+    async def set_staff_visibility(
+        staff: Annotated[int, "Staff number (0-based)"],
+        visible: Annotated[bool, "True to show, False to hide"],
+    ):
+        return await client.request(
+            "setStaffVisibility", {"staff": staff, "visible": visible}
+        )
+
+    @mcp.tool(
+        description="List the parts in the open score with their staff ranges, names, instrument IDs, and drum status.",
+        tags={"staff", "metadata"},
+    )
+    async def list_parts():
+        return await client.request("listParts")

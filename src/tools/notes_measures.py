@@ -39,16 +39,19 @@ def setup_notes_measures_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
             bool,
             "If True, add this pitch to the current chord instead of writing the next melody note",
         ] = False,
+        voice: Annotated[
+            Optional[int], "Voice number (0-3); omitted uses the cursor's current voice"
+        ] = None,
     ):
-        return await client.request(
-            "addNote",
-            {
-                "pitch": pitch,
-                "duration": duration,
-                "advanceCursorAfterAction": advance_cursor_after_action,
-                "addToChord": add_to_chord,
-            },
-        )
+        params = {
+            "pitch": pitch,
+            "duration": duration,
+            "advanceCursorAfterAction": advance_cursor_after_action,
+            "addToChord": add_to_chord,
+        }
+        if voice is not None:
+            params["voice"] = voice
+        return await client.request("addNote", params)
 
     @mcp.tool(
         description=(
@@ -106,6 +109,9 @@ def setup_notes_measures_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
         advance_cursor_after_action: Annotated[
             bool, "Whether to move the cursor past the new note"
         ] = True,
+        voice: Annotated[
+            Optional[int], "Voice number (0-3); omitted uses the cursor's current voice"
+        ] = None,
     ):
         params = {
             "duration": duration,
@@ -115,6 +121,8 @@ def setup_notes_measures_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
             params["pitches"] = pitches
         if extra_pitches is not None:
             params["extraPitches"] = extra_pitches
+        if voice is not None:
+            params["voice"] = voice
         return await client.request("addTiedNote", params)
 
     @mcp.tool(
@@ -129,14 +137,17 @@ def setup_notes_measures_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
         advance_cursor_after_action: Annotated[
             bool, "Whether to move cursor to next position after adding rest"
         ] = True,
+        voice: Annotated[
+            Optional[int], "Voice number (0-3); omitted uses the cursor's current voice"
+        ] = None,
     ):
-        return await client.request(
-            "addRest",
-            {
-                "duration": duration,
-                "advanceCursorAfterAction": advance_cursor_after_action,
-            },
-        )
+        params = {
+            "duration": duration,
+            "advanceCursorAfterAction": advance_cursor_after_action,
+        }
+        if voice is not None:
+            params["voice"] = voice
+        return await client.request("addRest", params)
 
     @mcp.tool(
         description=(
@@ -160,15 +171,18 @@ def setup_notes_measures_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
             bool,
             "False (default): stay on the first slot to fill the tuplet; True: move past the whole tuplet",
         ] = False,
+        voice: Annotated[
+            Optional[int], "Voice number (0-3); omitted uses the cursor's current voice"
+        ] = None,
     ):
-        return await client.request(
-            "addTuplet",
-            {
-                "duration": duration,
-                "ratio": ratio,
-                "advanceCursorAfterAction": advance_cursor_after_action,
-            },
-        )
+        params = {
+            "duration": duration,
+            "ratio": ratio,
+            "advanceCursorAfterAction": advance_cursor_after_action,
+        }
+        if voice is not None:
+            params["voice"] = voice
+        return await client.request("addTuplet", params)
 
     @mcp.tool(
         description=(

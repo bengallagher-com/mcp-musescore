@@ -31,6 +31,11 @@ DEFAULT_STYLE = {
     "rehearsalMarkFontSize": 14.0,
     "rehearsalMarkMinDistance": 0.5,
     "chordSymbolAFontSize": 10.0,
+    "pageWidth": 120.0,
+    "pageHeight": 170.0,
+    "staffDistance": 6.0,
+    "systemDistance": 6.0,
+    "minMeasureWidth": 10.0,
 }
 """The style keys the mock knows, standing in for MuseScore's style list."""
 
@@ -50,9 +55,16 @@ def _ticks(duration: Dict[str, int]) -> int:
 
 class MockScore:
     def __init__(
-        self, staves: int = 1, measures: int = 4, title: str = "Mock Score"
+        self,
+        staves: int = 1,
+        measures: int = 4,
+        title: str = "Mock Score",
+        application_version: str = "4.7.0",
+        plugin_version: str = "2.0",
     ):
         self.title = title
+        self.application_version = application_version
+        self.plugin_version = plugin_version
         self.num_staves = staves
         self.num_measures = measures
         self.time_signature = (4, 4)
@@ -63,8 +75,10 @@ class MockScore:
         }
         self.cursor_tick = 0
         self.cursor_staff = 0
+        self.cursor_voice = 0
         # Repeat structure and formatting, as the plugin would leave them in the score
         self.repeat_barlines_supported = True  # False mimics MuseScore < 4.6
+        self.remove_parts_supported = True  # False mimics MuseScore < 4.7
         self.repeats: Dict[
             int, Dict[str, Any]
         ] = {}  # measure -> {"start", "end", "count"}
@@ -73,6 +87,8 @@ class MockScore:
         self.selected: Optional[Dict[str, int]] = None
         self.part_names = [f"Part {i + 1}" for i in range(staves)]
         self.short_names = ["" for _ in range(staves)]
+        self.track_names = [f"Part {i + 1}" for i in range(staves)]
+        self.visible = [True for _ in range(staves)]
         self.drum_staves: set = set()
         self.style: Dict[str, Any] = dict(DEFAULT_STYLE)
         self.rehearsal_marks: List[Dict[str, Any]] = []
@@ -104,6 +120,7 @@ class MockScore:
         self.measure_elements: Dict[
             int, List[Dict[str, Any]]
         ] = {}  # measure -> [{"name", "text"}]: markers, jumps, breaks
+        self.notation: List[Dict[str, Any]] = []
         self.system_locks: List[
             tuple
         ] = []  # (first, last) measure of each locked system
@@ -170,6 +187,10 @@ class MockScore:
                 "number": self.displayed_numbers()[number - 1],
                 "startTick": start,
                 "durationTicks": self.measure_ticks,
+                "timeSignature": {
+                    "numerator": self.time_signature[0],
+                    "denominator": self.time_signature[1],
+                },
             }
             repeat = self.repeats.get(number, {})
             if repeat.get("start"):
@@ -210,17 +231,40 @@ class MockScore:
             "startMeasure": first,
             "endMeasure": last,
             "measures": measures,
+            "metadata": {
+                "timeSignatures": [
+                    {
+                        "measure": 1,
+                        "startTick": 0,
+                        "value": {
+                            "numerator": self.time_signature[0],
+                            "denominator": self.time_signature[1],
+                        },
+                    }
+                ],
+                "clefs": [
+                    dict(item) for item in self.notation if item["name"] == "Clef"
+                ],
+                "keySignatures": [
+                    dict(item)
+                    for item in self.notation
+                    if item["name"] == "KeySig"
+                ],
+                "warnings": [],
+                "unsupported": [],
+            },
             "staves": [
                 {
                     "name": f"staff{i}",
                     "index": i,
                     "partName": self.part_names[i],
                     "shortName": self.short_names[i],
+                    "trackName": self.track_names[i],
                     "instrumentId": "drum.group"
                     if i in self.drum_staves
                     else "keyboard.piano",
                     "isDrums": i in self.drum_staves,
-                    "visible": True,
+                    "visible": self.visible[i],
                 }
                 for i in staves
             ],
@@ -246,12 +290,14 @@ class MockScore:
         }
 
     def cursor_selection(self) -> Dict[str, Any]:
-        return self.selection(
+        result = self.selection(
             self.cursor_tick,
             self.cursor_tick + 1,
             self.cursor_staff,
             self.cursor_staff + 1,
         )
+        result["voice"] = self.cursor_voice
+        return result
 
 
 class MockMuseScore:
@@ -324,14 +370,19 @@ class MockMuseScore:
         while end_tick > self.score.num_measures * self.score.measure_ticks:
             self.score.num_measures += 1
 
-    def _place(self, element: Dict[str, Any], advance: bool) -> None:
+    def _place(self, element: Dict[str, Any], advance: bool, voice: Optional[int] = None) -> None:
         score = self.score
+        if voice is not None:
+            if not isinstance(voice, int) or not 0 <= voice <= 3:
+                raise ValueError("Voice must be an integer from 0 to 3")
+            score.cursor_voice = voice
         element["startTick"] = score.cursor_tick
-        element["voice"] = 0
+        element["voice"] = score.cursor_voice
         self._ensure_room(score.cursor_tick + element["durationTicks"])
         staff_elements = score.elements[score.cursor_staff]
         staff_elements[:] = [
-            e for e in staff_elements if e["startTick"] != score.cursor_tick
+            e for e in staff_elements
+            if not (e["startTick"] == score.cursor_tick and e.get("voice", 0) == score.cursor_voice)
         ]
         staff_elements.append(element)
         staff_elements.sort(key=lambda e: e["startTick"])
@@ -340,12 +391,14 @@ class MockMuseScore:
 
     def _placed_selection(self, element: Dict[str, Any]) -> Dict[str, Any]:
         start = element["startTick"]
-        return self.score.selection(
+        result = self.score.selection(
             start,
             start + element["durationTicks"],
             self.score.cursor_staff,
             self.score.cursor_staff + 1,
         )
+        result["voice"] = self.score.cursor_voice
+        return result
 
     def _range(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Validate the measure and staff range, as the plugin does.
@@ -416,6 +469,32 @@ class MockMuseScore:
 
     def _do_ping(self, params):
         return "pong"
+
+    def _do_getCapabilities(self, params):
+        return {
+            "applicationVersion": self.score.application_version,
+            "pluginVersion": self.score.plugin_version,
+            "capabilities": {
+                "repeatBarlines": self.score.repeat_barlines_supported,
+                "numberBarsAsPlayed": self.score.repeat_barlines_supported,
+                "removeParts": self.score.remove_parts_supported,
+            },
+        }
+
+    def _do_playbackPlay(self, params):
+        return {"success": True, "action": "playbackPlay", "verified": "dispatched"}
+
+    def _do_playbackStop(self, params):
+        return {"success": True, "action": "playbackStop", "verified": "dispatched"}
+
+    def _do_playbackRewind(self, params):
+        return {"success": True, "action": "playbackRewind", "verified": "dispatched"}
+
+    def _do_getPlaybackStatus(self, params):
+        return {"error": "Unsupported: MuseScore 4.7 plugin API does not expose playback status"}
+
+    def _do_getPlaybackPosition(self, params):
+        return {"error": "Unsupported: MuseScore 4.7 plugin API does not expose playback position"}
 
     def _do_renderScore(self, params):
         """Write a PDF and report the measures' boxes, as the plugin does.
@@ -504,6 +583,7 @@ class MockMuseScore:
     def _do_goToBeginningOfScore(self, params):
         self.score.cursor_tick = 0
         self.score.cursor_staff = 0
+        self.score.cursor_voice = 0
         return {
             "success": True,
             "message": "Initialized at 0",
@@ -521,12 +601,15 @@ class MockMuseScore:
         self.score.cursor_tick = start
         return {
             "success": True,
-            "currentSelection": self.score.selection(
+            "currentSelection": {
+                **self.score.selection(
                 start,
                 start + self.score.measure_ticks,
                 0,
                 self.score.num_staves,
-            ),
+                ),
+                "voice": self.score.cursor_voice,
+            },
         }
 
     def _do_goToFinalMeasure(self, params):
@@ -543,6 +626,11 @@ class MockMuseScore:
                 "error": "Duration must be specified as { numerator: int, denominator: int }"
             }
         self._mutating()
+        voice = params.get("voice")
+        if voice is not None:
+            if not isinstance(voice, int) or not 0 <= voice <= 3:
+                return {"error": "Voice must be an integer from 0 to 3"}
+            self.score.cursor_voice = voice
         pitch = params["pitch"]
         note = {
             "pitchMidi": pitch,
@@ -550,12 +638,31 @@ class MockMuseScore:
             "pitchName": NOTE_NAMES[pitch % 12],
         }
         staff_elements = self.score.elements[self.score.cursor_staff]
-        if (
-            params.get("addToChord") is True
-            and staff_elements
-            and staff_elements[-1]["name"] == "Chord"
-        ):
-            chord = staff_elements[-1]
+        chord = next(
+            (
+                e for e in reversed(staff_elements)
+                if e["startTick"] == self.score.cursor_tick
+                and e.get("voice", 0) == self.score.cursor_voice
+                and e["name"] == "Chord"
+            ),
+            None,
+        )
+        # MuseScore's add-to-chord workflow can be continued after the cursor
+        # has advanced past the chord. Preserve that behavior in the mock while
+        # keeping voices distinct.
+        if params.get("addToChord") is True and chord is None:
+            chord = next(
+                (
+                    e
+                    for e in reversed(staff_elements)
+                    if e["name"] == "Chord"
+                    and e.get("voice", 0) == self.score.cursor_voice
+                    and e["startTick"] + e["durationTicks"]
+                    == self.score.cursor_tick
+                ),
+                None,
+            )
+        if params.get("addToChord") is True and chord is not None:
             chord["notes"].append(note)
             return {
                 "success": True,
@@ -569,12 +676,111 @@ class MockMuseScore:
             "isTuplet": False,
             "notes": [note],
         }
-        self._place(chord, params["advanceCursorAfterAction"])
+        self._place(chord, params["advanceCursorAfterAction"], voice)
         return {
             "success": True,
             "message": f"Note added with pitch {pitch}",
             "currentSelection": self._placed_selection(chord),
         }
+
+    def _do_addDynamic(self, params):
+        if err := self._missing(params, ["dynamic"]):
+            return err
+        if not isinstance(params["dynamic"], str) or not params["dynamic"]:
+            return {"error": "Dynamic must be non-empty text"}
+        self._mutating()
+        self.score.notation.append({
+            "name": "Dynamic", "text": params["dynamic"],
+            "staff": self.score.cursor_staff, "startTick": self.score.cursor_tick,
+        })
+        return {"success": True, "message": f"Dynamic {params['dynamic']} added"}
+
+    def _do_addHairpin(self, params):
+        if err := self._missing(params, ["hairpin"]):
+            return err
+        if params["hairpin"] not in ("crescendo", "diminuendo"):
+            return {"error": "Hairpin must be 'crescendo' or 'diminuendo'"}
+        self._mutating()
+        self.score.notation.append({
+            "name": "Hairpin", "text": params["hairpin"], "type": params["hairpin"],
+            "staff": self.score.cursor_staff, "startTick": self.score.cursor_tick,
+        })
+        return {"success": True, "message": f"{params['hairpin']} hairpin added"}
+
+    def _do_setClef(self, params):
+        if err := self._missing(params, ["clef"]):
+            return err
+        if params["clef"] not in ("treble", "bass", "alto", "tenor", "percussion"):
+            return {"error": f"Unsupported clef: {params['clef']}"}
+        self._mutating()
+        self.score.notation.append({
+            "name": "Clef", "text": params["clef"], "type": params["clef"],
+            "staff": self.score.cursor_staff, "startTick": self.score.cursor_tick,
+        })
+        return {"success": True, "message": f"Clef {params['clef']} added"}
+
+    def _do_setKeySignature(self, params):
+        if err := self._missing(params, ["fifths"]):
+            return err
+        if not isinstance(params["fifths"], int) or not -7 <= params["fifths"] <= 7:
+            return {"error": "Key signature fifths must be an integer from -7 to 7"}
+        mode = params.get("mode", "major")
+        if mode not in ("major", "minor"):
+            return {"error": "Key signature mode must be 'major' or 'minor'"}
+        self._mutating()
+        self.score.notation.append({
+            "name": "KeySig", "text": str(params["fifths"]),
+            "fifths": params["fifths"], "mode": mode,
+            "staff": self.score.cursor_staff, "startTick": self.score.cursor_tick,
+        })
+        return {"success": True, "message": f"Key signature set to {params['fifths']} fifths"}
+
+    def _selected_chords(self):
+        return [
+            e for e in self.score.elements[self.score.cursor_staff]
+            if e["name"] == "Chord" and e["startTick"] == self.score.cursor_tick
+        ]
+
+    def _do_editNote(self, params):
+        if "pitch" not in params and "duration" not in params:
+            return {"error": "Edit requires pitch or duration"}
+        chords = self._selected_chords()
+        if len(chords) != 1 or len(chords[0]["notes"]) != 1:
+            return {"error": "Edit note requires exactly one selected single-note chord"}
+        if "pitch" in params and (
+            not isinstance(params["pitch"], int)
+            or not 0 <= params["pitch"] <= 127
+        ):
+            return {"error": "Pitch must be an integer from 0 to 127"}
+        self._mutating()
+        note = chords[0]["notes"][0]
+        if "pitch" in params:
+            note["pitchMidi"] = params["pitch"]
+            note["tpc"] = TPC_BY_PITCH_CLASS[params["pitch"] % 12]
+            note["pitchName"] = NOTE_NAMES[params["pitch"] % 12]
+        if "duration" in params:
+            chords[0]["durationTicks"] = _ticks(params["duration"])
+        return {"success": True, "message": "Selected note edited"}
+
+    def _do_transposeSelectedNotes(self, params):
+        if err := self._missing(params, ["semitones"]):
+            return err
+        chords = [e for e in self.score.elements[self.score.cursor_staff] if e["name"] == "Chord"]
+        if not chords:
+            return {"error": "Transpose requires at least one selected chord"}
+        delta = params["semitones"]
+        if not isinstance(delta, int) or not -127 <= delta <= 127:
+            return {"error": "Transpose semitones must be an integer from -127 to 127"}
+        pitches = [n["pitchMidi"] + delta for c in chords for n in c["notes"]]
+        if any(p < 0 or p > 127 for p in pitches):
+            return {"error": "Transpose would move a note outside MIDI pitch range"}
+        self._mutating()
+        for chord in chords:
+            for note in chord["notes"]:
+                note["pitchMidi"] += delta
+                note["tpc"] = TPC_BY_PITCH_CLASS[note["pitchMidi"] % 12]
+                note["pitchName"] = NOTE_NAMES[note["pitchMidi"] % 12]
+        return {"success": True, "message": f"Transposed {len(pitches)} notes by {delta} semitones"}
 
     def _do_addTie(self, params):
         """Tie the chord at the cursor to the next chord.
@@ -585,13 +791,18 @@ class MockMuseScore:
         score = self.score
         staff_elements = score.elements[score.cursor_staff]
         first = next(
-            (e for e in staff_elements if e["startTick"] == score.cursor_tick),
+            (
+                e for e in staff_elements
+                if e["startTick"] == score.cursor_tick
+                and e.get("voice", 0) == score.cursor_voice
+            ),
             None,
         )
         if first is None or first["name"] != "Chord":
             return {"error": "No note or chord at the cursor to tie from"}
         later = [
-            e for e in staff_elements if e["startTick"] > first["startTick"]
+            e for e in staff_elements
+            if e["startTick"] > first["startTick"] and e.get("voice", 0) == score.cursor_voice
         ]
         if not later:
             return {"error": "No note or chord after the cursor to tie to"}
@@ -661,10 +872,15 @@ class MockMuseScore:
                 "error": "Duration must be specified as { numerator: int, denominator: int }"
             }
         score = self.score
+        voice = params.get("voice")
+        if voice is not None:
+            if not isinstance(voice, int) or not 0 <= voice <= 3:
+                return {"error": "Voice must be an integer from 0 to 3"}
+            score.cursor_voice = voice
         earlier = [
             e
             for e in score.elements[score.cursor_staff]
-            if e["startTick"] < score.cursor_tick
+            if e["startTick"] < score.cursor_tick and e.get("voice", 0) == score.cursor_voice
         ]
         previous = (
             max(earlier, key=lambda e: e["startTick"]) if earlier else None
@@ -708,7 +924,7 @@ class MockMuseScore:
             "isTuplet": False,
             "notes": notes,
         }
-        self._place(chord, params["advanceCursorAfterAction"])
+        self._place(chord, params["advanceCursorAfterAction"], voice)
         written = pitches + extra
         message = f"Added tied {'chord' if len(written) > 1 else 'note'} {', '.join(map(str, written))}"
         if extra:
@@ -731,13 +947,18 @@ class MockMuseScore:
                 "error": "Duration must be specified as { numerator: int, denominator: int }"
             }
         self._mutating()
+        voice = params.get("voice")
+        if voice is not None:
+            if not isinstance(voice, int) or not 0 <= voice <= 3:
+                return {"error": "Voice must be an integer from 0 to 3"}
+            self.score.cursor_voice = voice
         rest = {
             "name": "Rest",
             "durationTicks": _ticks(duration),
             "isTie": False,
             "isTuplet": False,
         }
-        self._place(rest, params["advanceCursorAfterAction"])
+        self._place(rest, params["advanceCursorAfterAction"], voice)
         return {
             "success": True,
             "message": "Rest added",
@@ -1090,6 +1311,56 @@ class MockMuseScore:
             "unknown": [k for k in keys if k not in self.score.style],
         }
 
+    def _do_getLayout(self, params):
+        return self._do_getStyle(params)
+
+    def _do_setLayout(self, params):
+        styles = params.get("styles") or {}
+        if len(styles) != 1:
+            return {"error": "setLayout accepts exactly one style key"}
+        key, value = next(iter(styles.items()))
+        return self._do_setStyle({"key": key, "value": value})
+
+    def _do_getStaffMetadata(self, params):
+        staff = params.get("staff")
+        if not isinstance(staff, int) or not 0 <= staff < self.score.num_staves:
+            return {"error": f"Invalid staff {staff}"}
+        return {
+            "success": True,
+            "staff": staff,
+            "name": f"staff{staff}",
+            "partName": self.score.part_names[staff],
+            "shortName": self.score.short_names[staff],
+            "trackName": self.score.track_names[staff],
+            "instrumentId": "drum.group" if staff in self.score.drum_staves else "keyboard.piano",
+            "isDrums": staff in self.score.drum_staves,
+            "visible": self.score.visible[staff],
+        }
+
+    def _do_setStaffVisibility(self, params):
+        staff = params.get("staff")
+        if not isinstance(staff, int) or not 0 <= staff < self.score.num_staves:
+            return {"error": f"Invalid staff {staff}"}
+        self._mutating()
+        self.score.visible[staff] = params["visible"]
+        return {"success": True, "staff": staff, "visible": self.score.visible[staff]}
+
+    def _do_listParts(self, params):
+        return {
+            "success": True,
+            "parts": [
+                {
+                    "index": i,
+                    "name": self.score.part_names[i],
+                    "shortName": self.score.short_names[i],
+                    "instrumentId": "drum.group" if i in self.score.drum_staves else "keyboard.piano",
+                    "isDrums": i in self.score.drum_staves,
+                    "staves": [i],
+                }
+                for i in range(self.score.num_staves)
+            ],
+        }
+
     def _do_addRehearsalMark(self, params):
         if err := self._missing(params, ["measure", "text"]):
             return err
@@ -1264,6 +1535,12 @@ class MockMuseScore:
 
     ELEMENT_KINDS = {
         "Harmony": "chord_symbols",
+        "Dynamic": "dynamics",
+        "Hairpin": "hairpins",
+        "HairPin": "hairpins",
+        "Clef": "clefs",
+        "KeySig": "key_signatures",
+        "Lyrics": "lyrics",
         "Marker": "markers",
         "Jump": "jumps",
         "StaffText": "texts",
@@ -1290,12 +1567,18 @@ class MockMuseScore:
         def keep(element):
             if self.ELEMENT_KINDS.get(element["name"]) not in kinds:
                 return False
-            text = element["text"]
+            text = str(element.get("text", element.get("type", "")))
             return not contains or (
                 text == contains if exact else contains in text
             )
 
         found = []
+        all_elements = list(self.score.notation)
+        all_elements.extend(self.score.markings)
+        for staff, elements in self.score.elements.items():
+            for chord in elements:
+                for lyric in chord.get("lyrics", []):
+                    all_elements.append({**lyric, "name": "Lyrics", "staff": staff, "startTick": chord["startTick"]})
         for measure in range(rng["startMeasure"], rng["endMeasure"] + 1):
             if rng["startStaff"] == 0:
                 found += [
@@ -1304,7 +1587,7 @@ class MockMuseScore:
                     if keep(e)
                 ]
             on_beats = []
-            for mk in self.score.markings:
+            for mk in all_elements:
                 start = (measure - 1) * ticks
                 if not (
                     start <= mk["startTick"] < start + ticks
@@ -1598,13 +1881,21 @@ class MockMuseScore:
         }
 
     def _markings_in(self, rng, types):
-        return [
+        found = [
             mk
             for mk in self.score.markings
             if mk["name"] in types
             and rng["startStaff"] <= mk["staff"] < rng["endStaff"]
             and rng["startTick"] <= mk["startTick"] < rng["endTick"]
         ]
+        found.extend(
+            mk
+            for mk in self.score.notation
+            if mk["name"] in types
+            and rng["startStaff"] <= mk.get("staff", 0) < rng["endStaff"]
+            and rng["startTick"] <= mk.get("startTick", 0) < rng["endTick"]
+        )
+        return found
 
     def _do_highlightMarkings(self, params):
         rng = self._range(params)
@@ -1851,6 +2142,16 @@ class MockMuseScore:
         beat_ticks = WHOLE_NOTE_TICKS // score.time_signature[1]
         removed = dict.fromkeys(
             [
+                "dynamics",
+                "hairpins",
+                "clefs",
+                "key_signatures",
+                "lyrics",
+                "dynamics",
+                "hairpins",
+                "clefs",
+                "key_signatures",
+                "lyrics",
                 "texts",
                 "labels",
                 "rehearsal_marks",
@@ -1918,6 +2219,42 @@ class MockMuseScore:
             if mk["name"] != "Harmony"
             or keep("chord_symbols", mk["staff"], mk["startTick"], mk["text"])
         ]
+        score.notation = [
+            item
+            for item in score.notation
+            if keep(
+                self.ELEMENT_KINDS.get(item["name"], ""),
+                item.get("staff", 0),
+                item.get("startTick", 0),
+                str(item.get("text", item.get("type", ""))),
+            )
+        ]
+        for staff, elements in score.elements.items():
+            for chord in elements:
+                if "lyrics" in chord:
+                    chord["lyrics"] = [
+                        lyric
+                        for lyric in chord["lyrics"]
+                        if keep("lyrics", staff, chord["startTick"], lyric.get("text", ""))
+                    ]
+        score.notation = [
+            item
+            for item in score.notation
+            if keep(
+                self.ELEMENT_KINDS.get(item["name"], ""),
+                item.get("staff", 0),
+                item.get("startTick", 0),
+                str(item.get("text", item.get("type", ""))),
+            )
+        ]
+        for staff, elements in score.elements.items():
+            for chord in elements:
+                lyrics = chord.get("lyrics", [])
+                chord["lyrics"] = [
+                    lyric
+                    for lyric in lyrics
+                    if keep("lyrics", staff, chord["startTick"], lyric.get("text", ""))
+                ]
         # Markers and jumps belong to the measure, not to a staff
         kind_of = {
             "Marker": "markers",
@@ -2019,6 +2356,7 @@ class MockMuseScore:
             "title": self.score.title,
             "numMeasures": self.score.num_measures,
             "numStaves": self.score.num_staves,
+            "saved": self.score.file_path is not None,
         }
 
     def _do_saveScore(self, params):
@@ -2085,6 +2423,8 @@ class MockMuseScore:
             }
             self.score.part_names = self.score.part_names[:staves]
             self.score.short_names = self.score.short_names[:staves]
+            self.score.track_names = self.score.track_names[:staves]
+            self.score.visible = self.score.visible[:staves]
             self.score.num_staves = staves
         return result
 
@@ -2094,11 +2434,19 @@ class MockMuseScore:
         Path(params["path"]).write_text(
             f"exported {self.score.num_staves} staves"
         )
-        return {"success": True, "path": params["path"]}
+        return {
+            "success": True,
+            "path": params["path"],
+            "format": Path(params["path"]).suffix.lower().lstrip("."),
+        }
 
     def _do_removeParts(self, params):
         if err := self._missing(params, ["keepStaves"]):
             return err
+        if not self.score.remove_parts_supported:
+            return {
+                "error": "This MuseScore version cannot remove instruments from a plugin (needs 4.7+)."
+            }
         keep = [
             s for s in range(self.score.num_staves) if s in params["keepStaves"]
         ]

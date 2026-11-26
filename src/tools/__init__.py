@@ -4,6 +4,8 @@ from .connection import setup_connection_tools
 from .formatting import setup_formatting_tools
 from .navigation import setup_navigation_tools
 from .notes_measures import setup_notes_measures_tools
+from .notation import setup_notation_tools
+from .playback import setup_playback_tools
 from .render import setup_render_tools
 from .score_file import setup_score_file_tools
 from .sequences import setup_sequence_tools
@@ -16,6 +18,8 @@ __all__ = [
     "setup_connection_tools",
     "setup_navigation_tools",
     "setup_notes_measures_tools",
+    "setup_notation_tools",
+    "setup_playback_tools",
     "setup_staff_instruments_tools",
     "setup_time_tempo_tools",
     "setup_sequence_tools",

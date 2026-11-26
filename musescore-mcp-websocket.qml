@@ -44,11 +44,20 @@ MuseScore {
         switch(command.action) {
             // Core operations
             case "getScore":                return getScore(command.params);
+            case "getCapabilities":         return getCapabilities();
             case "syncStateToSelection":    return syncStateToSelection();
             case "ping":                    return "pong";
             case "undo":                    return undo();
             case "goToBeginningOfScore":    return goToBeginningOfScore();
             case "processSequence":         return processSequence(command.params);
+
+            // Playback transport. The plugin API does not expose readable
+            // playback state or playhead position.
+            case "playbackPlay":            return playbackPlay();
+            case "playbackStop":            return playbackStop();
+            case "playbackRewind":          return playbackRewind();
+            case "getPlaybackStatus":       return getPlaybackStatus();
+            case "getPlaybackPosition":     return getPlaybackPosition();
 
             // Navigation
             case "getCursorInfo":           return getCursorInfo(command.params);
@@ -71,6 +80,12 @@ MuseScore {
             case "addRest":                 return addRest(command.params);
             case "addTuplet":               return addTuplet(command.params);
             case "addLyrics":               return addLyrics(command.params);
+            case "addDynamic":              return addDynamic(command.params);
+            case "addHairpin":              return addHairpin(command.params);
+            case "setClef":                 return setClef(command.params);
+            case "setKeySignature":         return setKeySignature(command.params);
+            case "editNote":                return editNote(command.params);
+            case "transposeSelectedNotes":  return transposeSelectedNotes(command.params);
 
             // Measures
             case "appendMeasure":           return appendMeasure(command.params);
@@ -81,16 +96,21 @@ MuseScore {
             // Staff & Instruments
             case "addInstrument":           return addInstrument(command.params);
             case "setStaffMute":            return setStaffMute(command.params);
-            case "setInstrumentSound":      return setInstrumentSound(command.params);
-            case "setTimeSignature":        return setTimeSignature(command.params);
+             case "setInstrumentSound":      return setInstrumentSound(command.params);
+             case "getStaffMetadata":        return getStaffMetadata(command.params);
+             case "setStaffVisibility":      return setStaffVisibility(command.params);
+             case "listParts":                return listParts();
+             case "setTimeSignature":        return setTimeSignature(command.params);
             case "setTempo":                return setTempo(command.params);
 
             // Repeats & Formatting
             case "setRepeatBarlines":       return setRepeatBarlines(command.params);
             case "addVolta":                return addVolta(command.params);
             case "colorRange":              return colorRange(command.params);
-            case "setStyle":                return setStyle(command.params);
-            case "getStyle":                return getStyle(command.params);
+             case "setStyle":                return setStyle(command.params);
+             case "getStyle":                return getStyle(command.params);
+             case "setLayout":                return setLayout(command.params);
+             case "getLayout":                return getLayout(command.params);
             case "renderScore":             return renderScore(command.params);
             case "barNumbers":              return barNumbers();
             case "addRehearsalMark":        return addRehearsalMark(command.params);
@@ -252,6 +272,7 @@ MuseScore {
             startStaff: range.startStaff,
             endStaff: range.endStaff,
             startTick: range.startTick,
+            voice: selectionState.voice || 0,
             elements: {},
             totalDuration: range.endTick - range.startTick
         };
@@ -338,6 +359,18 @@ MuseScore {
         }
         
         return cursor;
+    }
+
+    function setCursorVoice(params) {
+        if (params && params.voice !== undefined) {
+            if (params.voice < 0 || params.voice > 3 || params.voice !== Math.floor(params.voice)) {
+                return { error: "Voice must be an integer from 0 to 3" };
+            }
+            selectionState.voice = params.voice;
+        } else if (selectionState.voice === undefined) {
+            selectionState.voice = 0;
+        }
+        return null;
     }
 
     function initCursorState() {
@@ -455,6 +488,21 @@ MuseScore {
     // CORE OPERATIONS
     // ========================================
 
+    // Keep feature detection alongside the version information: MuseScore's
+    // plugin API can expose a feature independently of its nominal version.
+    function getCapabilities() {
+        var applicationVersion = typeof mscoreVersion !== "undefined" ? String(mscoreVersion) : "";
+        return {
+            applicationVersion: applicationVersion,
+            pluginVersion: String(root.version),
+            capabilities: {
+                repeatBarlines: !!curScore && typeof curScore.firstMeasure.repeatStart !== "undefined",
+                numberBarsAsPlayed: !!curScore && typeof curScore.firstMeasure.repeatEnd !== "undefined",
+                removeParts: !!curScore && typeof curScore.removeParts === "function"
+            }
+        };
+    }
+
     // MuseScore 4.7 calls the undo action "action://notation/undo"; the old name "undo" is not a registered action
     // any more (cmd() only translates a few old names), so cmd("undo") did nothing. Undo is a command of its own,
     // so it also runs outside startCmd()/endCmd().
@@ -474,6 +522,32 @@ MuseScore {
         };
     }
 
+    function playbackPlay() {
+        if (!curScore) return { error: "No score open" };
+        cmd("action://playback/play");
+        return { success: true, action: "playbackPlay", verified: "dispatched" };
+    }
+
+    function playbackStop() {
+        if (!curScore) return { error: "No score open" };
+        cmd("action://playback/stop");
+        return { success: true, action: "playbackStop", verified: "dispatched" };
+    }
+
+    function playbackRewind() {
+        if (!curScore) return { error: "No score open" };
+        cmd("action://playback/rewind-start");
+        return { success: true, action: "playbackRewind", verified: "dispatched" };
+    }
+
+    function getPlaybackStatus() {
+        return { error: "Unsupported: MuseScore 4.7 plugin API does not expose playback status" };
+    }
+
+    function getPlaybackPosition() {
+        return { error: "Unsupported: MuseScore 4.7 plugin API does not expose playback position" };
+    }
+
     function processSequence(params) {
         if (!curScore) return { error: "No score open" };
         if (!params.sequence) return { error: "No sequence specified" };
@@ -483,9 +557,10 @@ MuseScore {
             "getCursorInfo", "goToMeasure", "nextElement", "prevElement", "nextStaff", "prevStaff",
             "selectCurrentMeasure", "processSequence", "insertMeasure", "goToFinalMeasure",
             "goToBeginningOfScore", "setTimeSignature", "addLyrics", "addInstrument",
-            "setStaffMute", "setInstrumentSound", "setTempo",
+             "setStaffMute", "setInstrumentSound", "getStaffMetadata", "setStaffVisibility", "listParts", "setTempo",
+             "addDynamic", "addHairpin", "setClef", "setKeySignature", "editNote", "transposeSelectedNotes",
             "selectMeasures", "setRepeatBarlines", "addVolta", "colorRange", "deleteMeasures",
-            "setStyle", "addRehearsalMark", "addMarker", "setChordSymbol", "moveChordSymbol", "addBreak", "setMeasuresPerSystem", "findElements", "setProperties", "setMeasureStretch", "addSectionCounts", "removeParts", "addHighlight", "addLabel", "clearHighlights",
+             "setStyle", "setLayout", "getLayout", "addRehearsalMark", "addMarker", "setChordSymbol", "moveChordSymbol", "addBreak", "setMeasuresPerSystem", "findElements", "setProperties", "setMeasureStretch", "addSectionCounts", "removeParts", "addHighlight", "addLabel", "clearHighlights",
             "highlightNotes", "highlightMarkings", "highlightSymbols",
             "setMeasureNumbering", "numberAsPlayed", "addText", "removeAnnotations",
             "addArticulation", "removeArticulations", "ghostNotes", "beamOverRests"
@@ -563,7 +638,8 @@ MuseScore {
                     endStaff: selection.endStaff,
                     startTick: startSegment.tick,
                     elements: elementsMap,
-                    totalDuration: endTick - startSegment.tick
+                    totalDuration: endTick - startSegment.tick,
+                    voice: cursor.voice
                 };
             } else {
                 var c = createCursor();
@@ -579,7 +655,8 @@ MuseScore {
                         endStaff: sStart + 1,
                         startTick: c.tick,
                         elements: singleMap,
-                        totalDuration: elElement.durationTicks
+                        totalDuration: elElement.durationTicks,
+                        voice: c.voice
                     };
                 } else {
                     return { error: "No valid selection or cursor elements found" };
@@ -648,13 +725,11 @@ MuseScore {
             
             if (success) {
                 var element = processElement(cursor.element);
+                if (!element) {
+                    return { error: "Next element is not a note, rest, or measure repeat" };
+                }
                 var startTick = cursor.tick;
                 var staffIdx = cursor.staffIdx;
-                
-                // Check if we need to append a measure
-                if (startTick + element.durationTicks >= curScore.lastSegment.tick) {
-                    cmd("append-measure");
-                }
 
                 curScore.selection.clear();
                 curScore.selection.selectRange(startTick, startTick + element.durationTicks, staffIdx, staffIdx + 1);
@@ -664,7 +739,8 @@ MuseScore {
                     endStaff: staffIdx + 1,
                     startTick: startTick,
                     elements: [element],
-                    totalDuration: element.durationTicks
+                    totalDuration: element.durationTicks,
+                    voice: cursor.voice
                 };
                 
                 return { success: true, currentSelection: selectionState };
@@ -694,6 +770,9 @@ MuseScore {
 
             if (success) {
                 var element = processElement(cursor.element);
+                if (!element) {
+                    return { error: "Previous element is not a note, rest, or measure repeat" };
+                }
                 var startTick = cursor.tick;
                 var staffIdx = cursor.staffIdx;
                 
@@ -705,7 +784,8 @@ MuseScore {
                     endStaff: staffIdx + 1,
                     startTick: startTick,
                     elements: [element],
-                    totalDuration: endTick - startTick
+                    totalDuration: endTick - startTick,
+                    voice: cursor.voice
                 };
                 
                 return { success: true, currentSelection: selectionState };
@@ -745,7 +825,8 @@ MuseScore {
                 endStaff: newStaff + 1,
                 startTick: selectionState.startTick,
                 elements: [element],
-                totalDuration: element.durationTicks
+                totalDuration: element.durationTicks,
+                voice: cursor.voice
             };
 
             return { success: true, currentSelection: selectionState };
@@ -781,7 +862,8 @@ MuseScore {
                 endStaff: newStaff + 1,
                 startTick: selectionState.startTick,
                 elements: [element],
-                totalDuration: element.durationTicks
+                totalDuration: element.durationTicks,
+                voice: cursor.voice
             };
 
             return { success: true, currentSelection: selectionState };
@@ -899,6 +981,8 @@ MuseScore {
 
         return executeWithUndo(function() {
             syncStateToSelection();
+            var voiceError = setCursorVoice(params);
+            if (voiceError) return voiceError;
             
             var cursor = createCursor();
             cursor.setDuration(params.duration.numerator, params.duration.denominator);
@@ -915,8 +999,8 @@ MuseScore {
             // past the tied part of a note split at the barline (not onto it), but not past a
             // tie the chord added to already had.
             var currentSelection = params.advanceCursorAfterAction
-                ? advanceCursorTo(tickAfter(startTick, staffIdx, !addToChord), staffIdx)
-                : moveCursorTo(startTick, staffIdx);
+                ? advanceCursorTo(tickAfter(startTick, staffIdx, !addToChord, cursor.voice), staffIdx, cursor.voice)
+                : moveCursorTo(startTick, staffIdx, cursor.voice);
             return {
                 success: true,
                 message: "Note added with pitch " + params.pitch,
@@ -998,10 +1082,10 @@ MuseScore {
     // the old one. The state is built directly instead, as nextElement does.
     // The tick right after the chord or rest at `tick`: past its actual duration (which counts tuplets) and,
     // with followTies, past the tied parts MuseScore splits a note into when it crosses a barline.
-    function tickAfter(tick, staffIdx, followTies) {
+    function tickAfter(tick, staffIdx, followTies, voice) {
         var t = tick;
         while (true) {
-            var el = createCursor({ startTick: t, startStaff: staffIdx }).element;
+            var el = createCursor({ startTick: t, startStaff: staffIdx, voice: voice }).element;
             if (!el || !el.actualDuration || el.actualDuration.ticks <= 0) return t;
             t += el.actualDuration.ticks;
             var tied = followTies && el.notes && el.notes.length > 0 && el.notes[0].tieForward;
@@ -1011,13 +1095,14 @@ MuseScore {
 
     // moveCursorTo for a cursor that advances: at the end of the score a measure is appended first, so the
     // next note has a place (as nextElement does at the last note) instead of overwriting the one before.
-    function advanceCursorTo(tick, staffIdx) {
+    function advanceCursorTo(tick, staffIdx, voice) {
         if (tick >= curScore.lastSegment.tick) cmd("append-measure");
-        return moveCursorTo(tick, staffIdx);
+        return moveCursorTo(tick, staffIdx, voice);
     }
 
-    function moveCursorTo(tick, staffIdx) {
-        var element = processElement(createCursor({ startTick: tick, startStaff: staffIdx }).element);
+    function moveCursorTo(tick, staffIdx, voice) {
+        var cursor = createCursor({ startTick: tick, startStaff: staffIdx, voice: voice });
+        var element = processElement(cursor.element);
         var ticks = element ? element.durationTicks : 0;
         curScore.selection.clear();
         if (ticks > 0) curScore.selection.selectRange(tick, tick + ticks, staffIdx, staffIdx + 1);
@@ -1029,7 +1114,8 @@ MuseScore {
             endStaff: staffIdx + 1,
             startTick: tick,
             elements: staffMap,
-            totalDuration: ticks
+            totalDuration: ticks,
+            voice: cursor.voice
         };
         return selectionState;
     }
@@ -1047,7 +1133,7 @@ MuseScore {
         return executeWithUndo(function() {
             syncStateToSelection();
 
-            var cursor = createCursor({ startTick: selectionState.startTick, startStaff: selectionState.startStaff });
+            var cursor = createCursor({ startTick: selectionState.startTick, startStaff: selectionState.startStaff, voice: selectionState.voice || 0 });
             var first = cursor.element;
             var firstTick = cursor.tick;
             if (!first || first.name !== "Chord") {
@@ -1073,7 +1159,7 @@ MuseScore {
                 tiedPitches: result.tied,
                 alreadyTied: result.alreadyTied,
                 skippedPitches: result.skipped,
-                currentSelection: moveCursorTo(secondTick, staffIdx)
+                currentSelection: moveCursorTo(secondTick, staffIdx, cursor.voice)
             };
         });
     }
@@ -1092,8 +1178,10 @@ MuseScore {
 
         return executeWithUndo(function() {
             syncStateToSelection();
+            var voiceError = setCursorVoice(params);
+            if (voiceError) return voiceError;
 
-            var cursor = createCursor({ startTick: selectionState.startTick, startStaff: selectionState.startStaff });
+            var cursor = createCursor({ startTick: selectionState.startTick, startStaff: selectionState.startStaff, voice: selectionState.voice || 0 });
             var tick = cursor.tick;
             var staffIdx = cursor.staffIdx;
             if (!cursor.prev() || !cursor.element || cursor.element.name !== "Chord") {
@@ -1124,7 +1212,7 @@ MuseScore {
             }
 
             // Write the whole new chord first, as addNote does
-            var writer = createCursor({ startTick: tick, startStaff: staffIdx });
+            var writer = createCursor({ startTick: tick, startStaff: staffIdx, voice: cursor.voice });
             writer.setDuration(params.duration.numerator, params.duration.denominator);
             writer.addNote(chordPitchList[0], false);
             for (var p = 1; p < chordPitchList.length; p++) {
@@ -1132,8 +1220,8 @@ MuseScore {
                 writer.addNote(chordPitchList[p], true);
             }
 
-            var previous = createCursor({ startTick: previousTick, startStaff: staffIdx }).element;
-            var written = createCursor({ startTick: tick, startStaff: staffIdx }).element;
+            var previous = createCursor({ startTick: previousTick, startStaff: staffIdx, voice: cursor.voice }).element;
+            var written = createCursor({ startTick: tick, startStaff: staffIdx, voice: cursor.voice }).element;
             var result = tieMatchingNotes(previous, written, previousTick, staffIdx, pitches);
             if (result.error) throw new Error(result.error);  // rolls the written chord back as well
 
@@ -1149,7 +1237,7 @@ MuseScore {
                 message: "Added tied " + (chordPitchList.length > 1 ? "chord " : "note ") + chordPitchList.join(", ") +
                     (chordPitchList.length > pitches.length ? " (tied: " + pitches.join(", ") + ")" : ""),
                 tiedPitches: result.tied,
-                currentSelection: moveCursorTo(target, staffIdx)
+                currentSelection: moveCursorTo(target, staffIdx, cursor.voice)
             };
         });
     }
@@ -1164,6 +1252,8 @@ MuseScore {
 
         return executeWithUndo(function() {
             syncStateToSelection();
+            var voiceError = setCursorVoice(params);
+            if (voiceError) return voiceError;
             
             var cursor = createCursor();
             cursor.setDuration(params.duration.numerator, params.duration.denominator);
@@ -1186,7 +1276,8 @@ MuseScore {
                 endStaff: staffIdx + 1,
                 startTick: startTick,
                 elements: [element],
-                totalDuration: element.durationTicks
+                totalDuration: element.durationTicks,
+                voice: cursor.voice
             };
 
             return { success: true, message: "Rest added", currentSelection: selectionState };
@@ -1204,6 +1295,8 @@ MuseScore {
         
         return executeWithUndo(function() {
             syncStateToSelection();
+            var voiceError = setCursorVoice(params);
+            if (voiceError) return voiceError;
 
             var cursor = createCursor();
             var startTick = cursor.tick;
@@ -1219,8 +1312,8 @@ MuseScore {
             // slot by slot. Advancing moves past the whole tuplet (duration is its total length). The state is
             // built from the position, as in addNote, and MuseScore's selection follows it.
             var currentSelection = params.advanceCursorAfterAction
-                ? advanceCursorTo(startTick + 1920 * params.duration.numerator / params.duration.denominator, staffIdx)
-                : moveCursorTo(startTick, staffIdx);
+                ? advanceCursorTo(startTick + 1920 * params.duration.numerator / params.duration.denominator, staffIdx, cursor.voice)
+                : moveCursorTo(startTick, staffIdx, cursor.voice);
             return {
                 success: true,
                 message: "Tuplet " + params.ratio.numerator + ":" + params.ratio.denominator + " added",
@@ -1355,7 +1448,9 @@ MuseScore {
     function deleteSelection(params) {
         return executeWithUndo(function() {
             if (params && params.measure) {
-                createCursor({ measure: params.measure });
+                var range = measureRange({ startMeasure: params.measure });
+                if (!range.valid) return range;
+                selectMeasureRange(range);
             }
             
             cmd("delete");
@@ -1389,7 +1484,7 @@ MuseScore {
         selectMeasureRange(range);
         cmd("time-delete");
         curScore.selection.clear();
-        selectionState = { startStaff: 0, endStaff: 1, startTick: 0, elements: {} };
+        selectionState = { startStaff: 0, endStaff: 1, startTick: 0, voice: 0, elements: {} };
         if (mmRests) setStyle({ key: "createMultiMeasureRests", value: true });
 
         var deleted = before - curScore.nmeasures;
@@ -1423,28 +1518,63 @@ MuseScore {
     function setStaffMute(params) {
         var validation = validateParams(params, ["staff"]);
         if (!validation.valid) return validation;
-        
-        return executeWithUndo(function() {
-            var staff = curScore.staves && curScore.staves[params.staff] || 
-                       (typeof curScore.staff === "function" ? curScore.staff(params.staff) : null);
-            
-            if (staff) {
-                staff.invisible = Boolean(params.mute);
-                return { success: true, message: "Staff " + (params.mute ? "muted" : "unmuted") };
-            } else {
-                return { error: "Staff not found" };
-            }
-        });
+        return { error: "Staff playback mute is unsupported; visibility is not playback mute" };
     }
 
     function setInstrumentSound(params) {
         var validation = validateParams(params, ["staff", "instrumentId"]);
         if (!validation.valid) return validation;
-        
+        return { error: "Changing an instrument sound is unsupported; the Instruments dialog cannot be automated" };
+    }
+
+    function staffIndex(params) {
+        if (!curScore) return { error: "No score open" };
+        if (params.staff === undefined || params.staff === null) return { error: "Missing required parameters: staff" };
+        if (params.staff < 0 || params.staff >= curScore.nstaves || params.staff !== Math.floor(params.staff)) {
+            return { error: "Invalid staff " + params.staff + " (score has " + curScore.nstaves + " staves)" };
+        }
+        return { valid: true, staff: curScore.staves[params.staff] };
+    }
+
+    function getStaffMetadata(params) {
+        var check = staffIndex(params || {});
+        if (!check.valid) return check;
+        var parts = staffParts();
+        var part = parts[params.staff];
+        var staff = check.staff;
+        return {
+            success: true,
+            staff: params.staff,
+            name: "staff" + params.staff,
+            partName: part ? (part.longName || part.partName || "") : "",
+            shortName: part ? (part.shortName || "") : (staff.shortName || ""),
+            instrumentId: part ? (part.instrumentId || "") : "",
+            isDrums: part ? isDrumPart(part) : false,
+            visible: !staff.invisible
+        };
+    }
+
+    function setStaffVisibility(params) {
+        var check = staffIndex(params || {});
+        if (!check.valid) return check;
+        if (params.visible === undefined || params.visible === null) return { error: "Missing required parameters: visible" };
         return executeWithUndo(function() {
-            cmd("instruments");
-            return { success: true, message: "Instrument dialog opened, manual selection required" };
+            check.staff.invisible = !params.visible;
+            return { success: true, staff: params.staff, visible: !check.staff.invisible };
         });
+    }
+
+    function listParts() {
+        if (!curScore) return { error: "No score open" };
+        var parts = curScore.parts || [];
+        var result = [];
+        for (var p = 0; p < parts.length; p++) {
+            var part = parts[p];
+            var staves = [];
+            for (var s = Math.floor(part.startTrack / 4); s < Math.ceil(part.endTrack / 4); s++) staves.push(s);
+            result.push({ index: p, name: part.longName || part.partName || "", shortName: part.shortName || "", instrumentId: part.instrumentId || "", isDrums: isDrumPart(part), staves: staves });
+        }
+        return { success: true, parts: result };
     }
 
     function setTimeSignature(params) {
@@ -1464,6 +1594,158 @@ MuseScore {
                 success: true, 
                 message: "Time signature set to " + params.numerator + "/" + params.denominator
             };
+        });
+    }
+
+    function notationCursor() {
+        syncStateToSelection();
+        return createCursor({ startTick: selectionState.startTick, startStaff: selectionState.startStaff,
+                              voice: selectionState.voice || 0 });
+    }
+
+    function addDynamic(params) {
+        var validation = validateParams(params, ["dynamic"]);
+        if (!validation.valid) return validation;
+        if (!params.dynamic || typeof params.dynamic !== "string") return { error: "Dynamic must be non-empty text" };
+        return executeWithUndo(function() {
+            var cursor = notationCursor();
+            var dynamic = newElement(Element.DYNAMIC);
+            dynamic.text = params.dynamic;
+            cursor.add(dynamic);
+            return { success: true, message: "Dynamic " + params.dynamic + " added" };
+        });
+    }
+
+    function addHairpin(params) {
+        var validation = validateParams(params, ["hairpin"]);
+        if (!validation.valid) return validation;
+        if (params.hairpin !== "crescendo" && params.hairpin !== "diminuendo") {
+            return { error: "Hairpin must be 'crescendo' or 'diminuendo'" };
+        }
+        return executeWithUndo(function() {
+            syncStateToSelection();
+            if (!selectionState.totalDuration || selectionState.endTick <= selectionState.startTick) {
+                return { error: "Hairpin requires a non-empty selection" };
+            }
+            var cursor = createCursor({ startTick: selectionState.startTick, startStaff: selectionState.startStaff });
+            var hairpin = newElement(Element.HAIRPIN);
+            hairpin.hairpinType = params.hairpin === "crescendo" ? HairpinType.CRESCENDO : HairpinType.DIMINUENDO;
+            cursor.add(hairpin);
+            var end = createCursor({ startTick: selectionState.endTick, startStaff: selectionState.startStaff });
+            hairpin.tick2 = selectionState.endTick - selectionState.startTick;
+            return { success: true, message: params.hairpin + " hairpin added" };
+        });
+    }
+
+    function setClef(params) {
+        var validation = validateParams(params, ["clef"]);
+        if (!validation.valid) return validation;
+        var clefs = { treble: 0, bass: 1, alto: 2, tenor: 3, percussion:  percussionClefValue() };
+        if (clefs[params.clef] === undefined) return { error: "Unsupported clef: " + params.clef };
+        return executeWithUndo(function() {
+            var cursor = notationCursor();
+            var clef = newElement(Element.CLEF);
+            clef.clefType = clefs[params.clef];
+            cursor.add(clef);
+            return { success: true, message: "Clef " + params.clef + " added" };
+        });
+    }
+
+    function percussionClefValue() {
+        try { return ClefType.PERCUSSION; } catch (e) { return 4; }
+    }
+
+    function setKeySignature(params) {
+        var validation = validateParams(params, ["fifths"]);
+        if (!validation.valid) return validation;
+        if (params.fifths < -7 || params.fifths > 7 || params.fifths !== Math.floor(params.fifths)) {
+            return { error: "Key signature fifths must be an integer from -7 to 7" };
+        }
+        if (params.mode !== undefined && params.mode !== "major" && params.mode !== "minor") {
+            return { error: "Key signature mode must be 'major' or 'minor'" };
+        }
+        return executeWithUndo(function() {
+            var cursor = notationCursor();
+            var key = newElement(Element.KEYSIG);
+            key.key = params.fifths;
+            if (params.mode !== undefined) key.mode = params.mode === "minor" ? 1 : 0;
+            cursor.add(key);
+            return { success: true, message: "Key signature set to " + params.fifths + " fifths" };
+        });
+    }
+
+    function selectedChords(single) {
+        syncStateToSelection();
+        var result = [];
+        var endTick = selectionState.endTick || (selectionState.startTick + 1);
+        var startStaff = selectionState.startStaff;
+        var endStaff = selectionState.endStaff || (startStaff + 1);
+        var cursor = createCursor({ startTick: 0, startStaff: startStaff });
+        var segment = cursor.segment;
+        while (segment && segment.tick < endTick) {
+            if (segment.tick >= selectionState.startTick) {
+                for (var staff = startStaff; staff < endStaff; staff++) {
+                    for (var voice = 0; voice < 4; voice++) {
+                        var element = segment.elementAt(staff * 4 + voice);
+                        if (element && element.name === "Chord" && (!single || (result.length === 0 && staff === startStaff))) {
+                            result.push(element);
+                        }
+                    }
+                }
+            }
+            segment = segment.next;
+        }
+        return result;
+    }
+
+    function pitchTpc(pitch) {
+        return [14, 21, 16, 23, 18, 13, 20, 15, 22, 17, 24, 19][pitch % 12];
+    }
+
+    function editNote(params) {
+        if (params.pitch === undefined && params.duration === undefined) return { error: "Edit requires pitch or duration" };
+        if (params.pitch !== undefined && (params.pitch < 0 || params.pitch > 127 || params.pitch !== Math.floor(params.pitch))) {
+            return { error: "Pitch must be an integer from 0 to 127" };
+        }
+        if (params.duration !== undefined && (!params.duration.numerator || !params.duration.denominator)) {
+            return { error: "Duration must be specified as { numerator: int, denominator: int }" };
+        }
+        return executeWithUndo(function() {
+            var chords = selectedChords(true);
+            if (chords.length !== 1) return { error: "Edit note requires exactly one selected chord" };
+            var chord = chords[0];
+            if (!chord.notes || chord.notes.length !== 1) return { error: "Edit note requires a single-note chord" };
+            if (params.pitch !== undefined) {
+                chord.notes[0].pitch = params.pitch;
+                chord.notes[0].tpc1 = pitchTpc(params.pitch);
+                chord.notes[0].tpc2 = pitchTpc(params.pitch);
+            }
+            if (params.duration !== undefined) chord.duration = fraction(params.duration.numerator, params.duration.denominator);
+            return { success: true, message: "Selected note edited" };
+        });
+    }
+
+    function transposeSelectedNotes(params) {
+        var validation = validateParams(params, ["semitones"]);
+        if (!validation.valid) return validation;
+        if (params.semitones < -127 || params.semitones > 127 || params.semitones !== Math.floor(params.semitones)) {
+            return { error: "Transpose semitones must be an integer from -127 to 127" };
+        }
+        return executeWithUndo(function() {
+            var chords = selectedChords(false);
+            if (!chords.length) return { error: "Transpose requires at least one selected chord" };
+            var changed = 0;
+            for (var c = 0; c < chords.length; c++) {
+                for (var n = 0; n < chords[c].notes.length; n++) {
+                    var pitch = chords[c].notes[n].pitch + params.semitones;
+                    if (pitch < 0 || pitch > 127) return { error: "Transpose would move a note outside MIDI pitch range" };
+                    chords[c].notes[n].pitch = pitch;
+                    chords[c].notes[n].tpc1 = pitchTpc(pitch);
+                    chords[c].notes[n].tpc2 = pitchTpc(pitch);
+                    changed++;
+                }
+            }
+            return { success: true, message: "Transposed " + changed + " notes by " + params.semitones + " semitones" };
         });
     }
 
@@ -1686,6 +1968,18 @@ MuseScore {
             var value = curScore.style.value(params.key);
             return { success: true, key: params.key, value: value, message: "Style " + params.key + " is " + value };
         });
+    }
+
+    // Layout controls are deliberately a small alias over the existing style API.
+    // This avoids guessing at MuseScore properties that are not exposed by QML.
+    function getLayout(params) {
+        var keys = (params && params.keys) || ["pageWidth", "pageHeight", "staffDistance", "systemDistance", "minMeasureWidth"];
+        return getStyle({ keys: keys });
+    }
+
+    function setLayout(params) {
+        if (!params || !params.styles) return { error: "Missing required parameters: styles" };
+        return setStyle({ key: Object.keys(params.styles)[0], value: params.styles[Object.keys(params.styles)[0]] });
     }
 
     // Engraved pages for the render tool: the score as <path>.pdf, and each measure's box on its page
@@ -2069,6 +2363,17 @@ MuseScore {
         var found = 0;
         var seg = range.firstMeasure.firstSegment;
         while (seg && seg.tick < range.endTick) {
+            for (var s = range.startStaff; s < range.endStaff; s++) {
+                for (var v = 0; v < 4; v++) {
+                    var structural = seg.elementAt(s * 4 + v);
+                    if (structural && (types.indexOf(structural.name) !== -1 ||
+                            (structural.name === "Clef" && types.indexOf("Clef") !== -1) ||
+                            (structural.name === "KeySig" && types.indexOf("KeySig") !== -1))) {
+                        found++;
+                        fn(structural, seg);
+                    }
+                }
+            }
             var annotations = seg.annotations || [];
             for (var a = 0; a < annotations.length; a++) {
                 var ann = annotations[a];
@@ -2079,6 +2384,19 @@ MuseScore {
                 }
             }
             seg = seg.next;
+        }
+        var spanners = curScore.spanners || [];
+        for (var p = 0; p < spanners.length; p++) {
+            var spanner = spanners[p];
+            var spanTick = spanner.spannerTick && spanner.spannerTick.ticks !== undefined ? spanner.spannerTick.ticks : -1;
+            var spanTrack = spanner.track !== undefined ? spanner.track : spanner.spannerTrack;
+            var spanStaff = spanTrack !== undefined ? Math.floor(spanTrack / 4) : range.startStaff;
+            if (spanTick >= range.startTick && spanTick < range.endTick && spanStaff >= range.startStaff && spanStaff < range.endStaff &&
+                    (types.indexOf(spanner.name) !== -1 || (spanner.name === "Hairpin" && types.indexOf("Hairpin") !== -1) ||
+                     (spanner.name === "HairPin" && types.indexOf("HairPin") !== -1))) {
+                found++;
+                fn(spanner, { tick: spanTick });
+            }
         }
         return found;
     }
@@ -2155,23 +2473,19 @@ MuseScore {
         var exact = params.exact === true;
         // beat: only what is on this beat of each measure; markers, jumps, voltas and breaks have none
         var beat = params.beat !== undefined && params.beat !== null ? params.beat : null;
-        var removed = { texts: 0, labels: 0, rehearsal_marks: 0, tempo: 0, voltas: 0, markers: 0, jumps: 0,
+        var removed = { dynamics: 0, hairpins: 0, clefs: 0, key_signatures: 0, lyrics: 0,
+                        texts: 0, labels: 0, rehearsal_marks: 0, tempo: 0, voltas: 0, markers: 0, jumps: 0,
                         chord_symbols: 0, breaks: 0 };
         var targets = [];
 
-        forEachMarking(range, ["StaffText", "Expression", "RehearsalMark", "Tempo", "TempoText", "Harmony"], function(ann, seg) {
-            var kind;
-            if (ann.name === "Harmony") kind = "chord_symbols";
-            else if (ann.name === "RehearsalMark") kind = "rehearsal_marks";
-            else if (ann.name === "Tempo" || ann.name === "TempoText") kind = "tempo";
-            else kind = ann.frameType && !isTranslucent(ann.frameBgColor) ? "labels" : "texts";
-            if (kinds.indexOf(kind) === -1) return;
-            if (beat !== null && beatOfSegment(seg) !== beat) return;
-            var plain = String(ann.text || "").replace(/<[^>]*>/g, "");
-            if (contains && (exact ? plain !== contains : plain.indexOf(contains) === -1)) return;
-            targets.push(ann);
-            removed[kind]++;
-        });
+        var semantic = matchingElements({ startMeasure: params.startMeasure, endMeasure: params.endMeasure,
+                                          startStaff: range.startStaff, endStaff: range.endStaff,
+                                          kinds: kinds, beat: beat, contains: contains, exact: exact });
+        if (semantic.error) return semantic;
+        for (var se = 0; se < semantic.length; se++) {
+            targets.push(semantic[se].element);
+            removed[semantic[se].kind]++;
+        }
         if (kinds.indexOf("voltas") !== -1 && beat === null) {
             var spanners = curScore.spanners || [];
             for (var i = 0; i < spanners.length; i++) {
@@ -2862,6 +3176,11 @@ MuseScore {
         if (e.type === Element.JUMP) return "jumps";
         switch (e.name) {
             case "Harmony": return "chord_symbols";
+            case "Dynamic": return "dynamics";
+            case "Hairpin": case "HairPin": return "hairpins";
+            case "Clef": return "clefs";
+            case "KeySig": return "key_signatures";
+            case "Lyrics": return "lyrics";
             case "RehearsalMark": return "rehearsal_marks";
             case "Tempo": case "TempoText": return "tempo";
             case "StaffText": case "Expression":
@@ -2872,6 +3191,10 @@ MuseScore {
 
     function elementText(e) {
         if (e.type === Element.MARKER) return e.subtypeName();
+        if (e.name === "Dynamic" && typeof e.subtypeName === "function") return e.subtypeName();
+        if (e.name === "Hairpin" || e.name === "HairPin") return e.hairpinType === HairpinType.DIMINUENDO ? "diminuendo" : "crescendo";
+        if (e.name === "Clef" && typeof e.subtypeName === "function") return e.subtypeName();
+        if (e.name === "KeySig") return String(e.key !== undefined ? e.key : e.keySig !== undefined ? e.keySig : "");
         return String(e.text || "").replace(/<[^>]*>/g, "");
     }
 
@@ -2883,7 +3206,8 @@ MuseScore {
         var range = measureRange(params);
         if (!range.valid) return range;
         var kinds = params.kinds && params.kinds.length ? params.kinds
-            : ["chord_symbols", "markers", "jumps", "texts", "labels", "rehearsal_marks", "tempo"];
+            : ["chord_symbols", "dynamics", "hairpins", "clefs", "key_signatures", "lyrics",
+               "markers", "jumps", "texts", "labels", "rehearsal_marks", "tempo"];
         var contains = params.contains || "";
         var exact = params.exact === true;
         var found = [];
@@ -2907,6 +3231,23 @@ MuseScore {
             for (var seg = m.firstSegment; seg && seg.tick < end; seg = seg.next) {
                 var beat = Math.round((1 + (seg.tick - start) / beatLength) * 100) / 100;
                 if (params.beat && beat !== params.beat) continue;
+                for (var st = range.startStaff; st < range.endStaff; st++) {
+                    for (var v = 0; v < 4; v++) {
+                        var segmentElement = seg.elementAt(st * 4 + v);
+                        var segmentKind = segmentElement ? elementKind(segmentElement) : "";
+                        if (segmentKind && ["clefs", "key_signatures"].indexOf(segmentKind) !== -1 && keep(segmentElement, segmentKind, elementText(segmentElement))) {
+                            found.push({ element: segmentElement, measure: position, beat: beat, staff: st, kind: segmentKind, text: elementText(segmentElement) });
+                        }
+                        if (segmentElement && segmentElement.name === "Chord") {
+                            var lyrics = segmentElement.lyrics || [];
+                            for (var ly = 0; ly < lyrics.length; ly++) {
+                                if (lyrics[ly] && keep(lyrics[ly], "lyrics", elementText(lyrics[ly]))) {
+                                    found.push({ element: lyrics[ly], measure: position, beat: beat, staff: st, kind: "lyrics", text: elementText(lyrics[ly]) });
+                                }
+                            }
+                        }
+                    }
+                }
                 var anns = seg.annotations || [];
                 for (var a = 0; a < anns.length; a++) {
                     var staff = Math.floor(anns[a].track / 4);
@@ -2917,6 +3258,18 @@ MuseScore {
                         found.push({ element: anns[a], measure: position, beat: beat, staff: staff, kind: k, text: text });
                     }
                 }
+            }
+            var spanners = curScore.spanners || [];
+            for (var sp = 0; sp < spanners.length; sp++) {
+                var span = spanners[sp];
+                var tick = span.spannerTick && span.spannerTick.ticks !== undefined ? span.spannerTick.ticks : -1;
+                var track = span.track !== undefined ? span.track : span.spannerTrack;
+                var staffOfSpan = track !== undefined ? Math.floor(track / 4) : range.startStaff;
+                var spanKind = elementKind(span);
+                if (spanKind !== "hairpins" || staffOfSpan < range.startStaff || staffOfSpan >= range.endStaff || tick < start || tick >= end) continue;
+                var spanBeat = Math.round((1 + (tick - start) / beatLength) * 100) / 100;
+                if (params.beat && spanBeat !== params.beat || !keep(span, spanKind, elementText(span))) continue;
+                found.push({ element: span, measure: position, beat: spanBeat, staff: staffOfSpan, kind: spanKind, text: elementText(span) });
             }
             if (measureStartTick(m) >= measureStartTick(range.lastMeasure)) break;
         }
@@ -2964,6 +3317,12 @@ MuseScore {
         var found = matchingElements(params);
         if (found.error) return found;
         if (!found.length) return { error: "No elements match; check them with find_elements" };
+        for (var u = 0; u < found.length; u++) {
+            if ((found[u].kind === "lyrics" || found[u].kind === "clefs" || found[u].kind === "key_signatures") &&
+                    (params.placement || params.align || params.fontSize || params.offset || params.moveBy || (params.reset && params.reset.length))) {
+                return { error: "Unsupported: setProperties cannot safely edit visual properties of " + found[u].kind + " through the MuseScore plugin API" };
+            }
+        }
 
         // The plugin reads align as [h, v] (internal values) but writes it as an Align bitmask
         var hAlign = { left: Align.LEFT, right: Align.RIGHT, center: Align.HCENTER };
@@ -3220,7 +3579,9 @@ MuseScore {
             scoreName: curScore.scoreName || "",
             title: curScore.title || "",
             numMeasures: curScore.nmeasures,
-            numStaves: curScore.nstaves
+            numStaves: curScore.nstaves,
+            // Avoid invoking file-save on a new/imported score, which would open a dialog.
+            saved: typeof curScore.fileName === "string" && curScore.fileName.length > 0
         };
     }
 
@@ -3250,14 +3611,15 @@ MuseScore {
         var validation = validateParams(params, ["path"]);
         if (!validation.valid) return validation;
         var ext = params.path.split(".").pop().toLowerCase();
-        if (ext === "mscz" || ext === "mscx") return { error: "MuseScore files cannot be exported from a plugin; use .mxl" };
+        var supported = ["pdf", "svg", "png", "mxl", "musicxml"];
+        if (supported.indexOf(ext) === -1) return { error: "Unsupported export format: " + ext + ". Use PDF, SVG, PNG, MXL, or MusicXML" };
         if (!writeScore(curScore, params.path, ext)) return { error: "MuseScore could not export " + params.path };
-        return { success: true, path: params.path };
+        return { success: true, path: params.path, format: ext };
     }
 
     function openedScoreResult(opened, path) {
         if (!opened || !curScore) return { error: "MuseScore could not open " + path };
-        selectionState = { startStaff: 0, endStaff: 1, startTick: 0, elements: {} };
+        selectionState = { startStaff: 0, endStaff: 1, startTick: 0, voice: 0, elements: {} };
         return {
             success: true,
             path: path,
@@ -3455,6 +3817,53 @@ MuseScore {
         return found;
     }
 
+    // Read score-level notation only when the QML object exposes the property.
+    // Element enums and property names differ between MuseScore plugin versions;
+    // never turn an absent property into a guessed clef or key signature.
+    function scoreMetadata(firstMeasure, lastMeasure, firstNumber, staffIndices) {
+        var metadata = {
+            timeSignatures: [],
+            clefs: [],
+            keySignatures: [],
+            warnings: [],
+            unsupported: []
+        };
+        var clefs = [], keys = [], sawClef = false, sawKey = false;
+        var lastTime = "";
+        var measureNumber = firstNumber;
+        for (var m = firstMeasure; m; m = m.nextMeasure, measureNumber++) {
+            var sig = m.timesigActual;
+            var timeValue = sig ? { numerator: sig.numerator, denominator: sig.denominator } : null;
+            var timeKey = timeValue ? timeValue.numerator + "/" + timeValue.denominator : "unknown";
+            if (timeKey !== lastTime) {
+                metadata.timeSignatures.push({ measure: measureNumber, startTick: measureStartTick(m), value: timeValue });
+                lastTime = timeKey;
+            }
+            for (var s = 0; s < staffIndices.length; s++) {
+                var staff = staffIndices[s];
+                for (var seg = m.firstSegment; seg; seg = seg.nextInMeasure) {
+                    var el = seg.elementAt(staff * 4);
+                    if (!el) continue;
+                    if (el.name === "Clef") {
+                        sawClef = true;
+                        var clefValue = typeof el.clefType !== "undefined" ? el.clefType
+                                      : (typeof el.clef !== "undefined" ? el.clef : null);
+                        clefs.push({ staff: staff, startTick: seg.tick, value: clefValue });
+                    } else if (el.name === "KeySig") {
+                        sawKey = true;
+                        var keyValue = typeof el.key !== "undefined" ? el.key
+                                     : (typeof el.keySig !== "undefined" ? el.keySig : null);
+                        keys.push({ staff: staff, startTick: seg.tick, value: keyValue });
+                    }
+                }
+            }
+            if (measureStartTick(m) >= measureStartTick(lastMeasure)) break;
+        }
+        if (sawClef) metadata.clefs = clefs;
+        if (sawKey) metadata.keySignatures = keys;
+        return metadata;
+    }
+
     // opts: startMeasure / endMeasure (1-based, inclusive), staves (list of staff indices),
     // includeElements (false returns only measure positions, which navigation uses).
     function getScoreSummary(opts) {
@@ -3482,7 +3891,8 @@ MuseScore {
             startMeasure: first,
             endMeasure: last,
             measures: [],
-            staves: []
+            staves: [],
+            metadata: null
         };
 
         var partOf = staffParts();
@@ -3503,10 +3913,13 @@ MuseScore {
         }
 
         var m = getMeasure(first);
+        score.metadata = scoreMetadata(m, getMeasure(last), first, staffIndices);
         for (var n = first; m && n <= last; n++, m = m.nextMeasure) {
             var startTick = measureStartTick(m);
             var endTick = measureEndTick(m);
-            var entry = { measure: n, number: numbers[n - 1], startTick: startTick, durationTicks: endTick - startTick };
+            var sig = m.timesigActual;
+            var entry = { measure: n, number: numbers[n - 1], startTick: startTick, durationTicks: endTick - startTick,
+                          timeSignature: sig ? { numerator: sig.numerator, denominator: sig.denominator } : null };
             if (m.repeatStart) entry.repeatStart = true;
             if (m.repeatEnd) entry.repeatEnd = m.repeatCount || 2;
             if (m.irregular) entry.irregular = true;  // excluded from the bar count (e.g. a count-in bar)
@@ -3547,6 +3960,18 @@ MuseScore {
                         });
                     }
                     seg = seg.next;
+                }
+                var scoreSpanners = curScore.spanners || [];
+                for (var si = 0; si < scoreSpanners.length; si++) {
+                    var scoreSpanner = scoreSpanners[si];
+                    var scoreTick = scoreSpanner.spannerTick && scoreSpanner.spannerTick.ticks !== undefined ? scoreSpanner.spannerTick.ticks : -1;
+                    var scoreTrack = scoreSpanner.track !== undefined ? scoreSpanner.track : scoreSpanner.spannerTrack;
+                    var scoreStaff = scoreTrack !== undefined ? Math.floor(scoreTrack / 4) : -1;
+                    if (scoreStaff >= 0 && staffIndices.indexOf(scoreStaff) !== -1 && scoreTick >= startTick && scoreTick < endTick &&
+                            (scoreSpanner.name === "Hairpin" || scoreSpanner.name === "HairPin")) {
+                        entry.markings.push({ name: scoreSpanner.name, text: elementText(scoreSpanner), staff: scoreStaff,
+                                              startTick: scoreTick, highlighted: isMarkingHighlight(scoreSpanner) });
+                    }
                 }
                 entry.measureElements = measureElementsOf(m);
             }

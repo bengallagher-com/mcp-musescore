@@ -34,6 +34,7 @@ class addNoteParams(TypedDict):
     duration: Dict[Literal["numerator", "denominator"], int]
     advanceCursorAfterAction: bool
     addToChord: NotRequired[bool]
+    voice: NotRequired[int]
 
 
 class addNoteAction(TypedDict):
@@ -44,6 +45,7 @@ class addNoteAction(TypedDict):
 class addRestParams(TypedDict):
     duration: Dict[Literal["numerator", "denominator"], int]
     advanceCursorAfterAction: bool
+    voice: NotRequired[int]
 
 
 class addRestAction(TypedDict):
@@ -55,6 +57,7 @@ class addTupletParams(TypedDict):
     duration: Dict[Literal["numerator", "denominator"], int]
     ratio: Dict[Literal["numerator", "denominator"], int]
     advanceCursorAfterAction: bool
+    voice: NotRequired[int]
 
 
 class addTupletAction(TypedDict):
@@ -76,6 +79,7 @@ class addTiedNoteParams(TypedDict):
     advanceCursorAfterAction: bool
     pitches: NotRequired[List[int]]
     extraPitches: NotRequired[List[int]]
+    voice: NotRequired[int]
 
 
 class addTiedNoteAction(TypedDict):
@@ -91,6 +95,62 @@ class addLyricsParams(TypedDict):
 class addLyricsAction(TypedDict):
     action: Literal["addLyrics"]
     params: addLyricsParams
+
+
+class addDynamicParams(TypedDict):
+    dynamic: str
+
+
+class addDynamicAction(TypedDict):
+    action: Literal["addDynamic"]
+    params: addDynamicParams
+
+
+class addHairpinParams(TypedDict):
+    hairpin: Literal["crescendo", "diminuendo"]
+
+
+class addHairpinAction(TypedDict):
+    action: Literal["addHairpin"]
+    params: addHairpinParams
+
+
+class setClefParams(TypedDict):
+    clef: Literal["treble", "bass", "alto", "tenor", "percussion"]
+
+
+class setClefAction(TypedDict):
+    action: Literal["setClef"]
+    params: setClefParams
+
+
+class setKeySignatureParams(TypedDict):
+    fifths: int
+    mode: NotRequired[Literal["major", "minor"]]
+
+
+class setKeySignatureAction(TypedDict):
+    action: Literal["setKeySignature"]
+    params: setKeySignatureParams
+
+
+class editNoteParams(TypedDict):
+    pitch: NotRequired[int]
+    duration: NotRequired[Dict[Literal["numerator", "denominator"], int]]
+
+
+class editNoteAction(TypedDict):
+    action: Literal["editNote"]
+    params: editNoteParams
+
+
+class transposeSelectedNotesParams(TypedDict):
+    semitones: int
+
+
+class transposeSelectedNotesAction(TypedDict):
+    action: Literal["transposeSelectedNotes"]
+    params: transposeSelectedNotesParams
 
 
 class addInstrumentParams(TypedDict):
@@ -120,6 +180,30 @@ class setInstrumentSoundParams(TypedDict):
 class setInstrumentSoundAction(TypedDict):
     action: Literal["setInstrumentSound"]
     params: setInstrumentSoundParams
+
+
+class getStaffMetadataParams(TypedDict):
+    staff: int
+
+
+class getStaffMetadataAction(TypedDict):
+    action: Literal["getStaffMetadata"]
+    params: getStaffMetadataParams
+
+
+class setStaffVisibilityParams(TypedDict):
+    staff: int
+    visible: bool
+
+
+class setStaffVisibilityAction(TypedDict):
+    action: Literal["setStaffVisibility"]
+    params: setStaffVisibilityParams
+
+
+class listPartsAction(TypedDict):
+    action: Literal["listParts"]
+    params: Dict[str, Any]
 
 
 class appendMeasureAction(TypedDict):
@@ -278,6 +362,24 @@ class setStyleAction(TypedDict):
     params: setStyleParams
 
 
+class getLayoutParams(TypedDict):
+    keys: NotRequired[List[str]]
+
+
+class getLayoutAction(TypedDict):
+    action: Literal["getLayout"]
+    params: getLayoutParams
+
+
+class setLayoutParams(TypedDict):
+    styles: Dict[str, Any]
+
+
+class setLayoutAction(TypedDict):
+    action: Literal["setLayout"]
+    params: setLayoutParams
+
+
 class addRehearsalMarkParams(TypedDict):
     measure: Bar
     text: str
@@ -359,6 +461,11 @@ class setMeasuresPerSystemAction(TypedDict):
 
 ElementKind = Literal[
     "chord_symbols",
+    "dynamics",
+    "hairpins",
+    "clefs",
+    "key_signatures",
+    "lyrics",
     "markers",
     "jumps",
     "texts",
@@ -412,6 +519,11 @@ class setMeasureStretchAction(TypedDict):
 
 
 AnnotationKind = Literal[
+    "dynamics",
+    "hairpins",
+    "clefs",
+    "key_signatures",
+    "lyrics",
     "texts",
     "labels",
     "rehearsal_marks",
@@ -667,9 +779,18 @@ ActionSequence = List[
     | addRestAction
     | addTupletAction
     | addLyricsAction
+    | addDynamicAction
+    | addHairpinAction
+    | setClefAction
+    | setKeySignatureAction
+    | editNoteAction
+    | transposeSelectedNotesAction
     | addInstrumentAction
     | setStaffMuteAction
     | setInstrumentSoundAction
+    | getStaffMetadataAction
+    | setStaffVisibilityAction
+    | listPartsAction
     | appendMeasureAction
     | deleteSelectionAction
     | getCursorInfoAction
@@ -690,6 +811,8 @@ ActionSequence = List[
     | addVoltaAction
     | colorRangeAction
     | setStyleAction
+    | getLayoutAction
+    | setLayoutAction
     | addRehearsalMarkAction
     | addMarkerAction
     | setChordSymbolAction

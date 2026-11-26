@@ -65,6 +65,32 @@ def test_score_reading_reports_parts_and_ranges():
     assert analysis["measures"][0]["elements"]["staff1"]
 
 
+def test_score_reading_reports_time_signatures_and_safe_metadata_fields():
+    results = results_by_action(
+        run(
+            [
+                {
+                    "action": "getScore",
+                    "params": {"startMeasure": 1, "endMeasure": 1},
+                }
+            ],
+            JAZZ,
+        )
+    )
+    metadata = results["getScore"]["analysis"]["metadata"]
+    assert metadata["timeSignatures"]
+    assert metadata["timeSignatures"][0]["value"] == {
+        "numerator": 3,
+        "denominator": 4,
+    }
+    assert metadata["clefs"] is None or isinstance(metadata["clefs"], list)
+    assert metadata["keySignatures"] is None or isinstance(
+        metadata["keySignatures"], list
+    )
+    assert isinstance(metadata["warnings"], list)
+    assert isinstance(metadata["unsupported"], list)
+
+
 def test_highlights_are_added_to_the_score(tmp_path):
     out = tmp_path / "out.mscz"
     results = results_by_action(
@@ -1565,7 +1591,7 @@ def test_a_custom_range_up_to_the_end_of_the_score_can_be_deleted(tmp_path):
     assert second and all(e["name"] == "Rest" for e in second)
 
 
-def test_next_element_onto_the_last_note_appends_a_measure(tmp_path):
+def test_next_element_onto_the_last_note_does_not_append_a_measure(tmp_path):
     results = run(
         [
             {"action": "goToMeasure", "params": {"measure": 2}},
@@ -1576,8 +1602,33 @@ def test_next_element_onto_the_last_note_appends_a_measure(tmp_path):
             tmp_path, REST_BAR, xml_chord("half", 60) + xml_chord("half", 64)
         ),
     )
-    assert results[1]["result"].get("success")
-    assert results[-1]["result"]["analysis"]["numMeasures"] == 3
+    assert results[1]["result"].get("error") == "End of score reached"
+    assert results[-1]["result"]["analysis"]["numMeasures"] == 2
+
+
+def test_delete_selection_with_measure_selects_that_measure(tmp_path):
+    results = run(
+        [
+            {"action": "deleteSelection", "params": {"measure": 2}},
+            get_measures(1, 2),
+        ],
+        tie_score(tmp_path, xml_chord("whole", 60), xml_chord("whole", 62)),
+    )
+    first, second = bars_of(results[-1]["result"])
+    assert first and any(n["pitchMidi"] == 60 for e in first if e["name"] == "Chord" for n in e["notes"])
+    assert second and all(e["name"] == "Rest" for e in second)
+
+
+def test_unsupported_staff_mute_and_sound_changes_are_errors(tmp_path):
+    results = run(
+        [
+            {"action": "setStaffMute", "params": {"staff": 0, "mute": True}},
+            {"action": "setInstrumentSound", "params": {"staff": 0, "instrumentId": "keyboard.piano"}},
+        ],
+        tie_score(tmp_path, REST_BAR),
+    )
+    assert "playback mute is unsupported" in results[0]["result"]["error"]
+    assert "Changing an instrument sound is unsupported" in results[1]["result"]["error"]
 
 
 def test_element_steps_past_the_start_or_end_of_the_score_are_errors(

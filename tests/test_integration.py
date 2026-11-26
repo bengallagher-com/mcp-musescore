@@ -73,6 +73,27 @@ def test_ping_reaches_plugin():
     run_with_mock(scenario)
 
 
+def test_capabilities_report_mock_versions_and_gates():
+    score = MockScore(application_version="4.5.2", plugin_version="2.0")
+    score.repeat_barlines_supported = False
+    score.remove_parts_supported = False
+
+    async def scenario(c, mock):
+        result = await c.call_tool("get_musescore_capabilities", {})
+        assert result.data == {
+            "applicationVersion": "4.5.2",
+            "pluginVersion": "2.0",
+            "capabilities": {
+                "repeatBarlines": False,
+                "numberBarsAsPlayed": False,
+                "removeParts": False,
+            },
+        }
+        assert mock.commands == [{"action": "getCapabilities", "params": {}}]
+
+    run_with_mock(scenario, score)
+
+
 def test_add_tuplet_leaves_the_cursor_on_its_first_slot_by_default():
     async def scenario(c, mock):
         # The mock has no addTuplet: only the command the tool sends matters
@@ -134,6 +155,67 @@ def test_add_to_chord_stacks_pitches():
     run_with_mock(scenario)
 
 
+def test_voice_is_forwarded_and_retained_for_notes_and_rests():
+    async def scenario(c, mock):
+        await c.call_tool(
+            "add_note",
+            {"pitch": 60, "duration": QUARTER, "voice": 1},
+        )
+        await c.call_tool(
+            "add_rest",
+            {"duration": QUARTER, "voice": 2},
+        )
+        await c.call_tool(
+            "add_note",
+            {"pitch": 64, "duration": QUARTER, "advance_cursor_after_action": True},
+        )
+
+        elements = mock.score.elements[0]
+        assert {(e["startTick"], e["voice"], e["name"]) for e in elements} == {
+            (0, 1, "Chord"),
+            (480, 2, "Rest"),
+            (960, 2, "Chord"),
+        }
+        assert mock.score.cursor_voice == 2
+        await c.call_tool("get_cursor_info", {})
+        assert mock.score.cursor_voice == 2
+
+    run_with_mock(scenario)
+
+
+def test_voice_is_available_in_process_sequence():
+    async def scenario(c, mock):
+        await c.call_tool(
+            "processSequence",
+            {
+                "sequence": [
+                    {
+                        "action": "addNote",
+                        "params": {
+                            "pitch": 60,
+                            "duration": QUARTER,
+                            "advanceCursorAfterAction": True,
+                            "voice": 3,
+                        },
+                    },
+                    {
+                        "action": "addRest",
+                        "params": {
+                            "duration": QUARTER,
+                            "advanceCursorAfterAction": False,
+                        },
+                    },
+                ]
+            },
+        )
+        assert [(e["name"], e["voice"]) for e in mock.score.elements[0]] == [
+            ("Chord", 3),
+            ("Rest", 3),
+        ]
+
+    run_with_mock(scenario)
+
+
 def test_process_sequence_runs_actions_in_order():
     sequence = [
         {"action": "goToMeasure", "params": {"measure": 2}},
@@ -157,6 +239,134 @@ def test_process_sequence_runs_actions_in_order():
         assert names == [("Rest", 1920), ("Chord", 2400)]
 
     run_with_mock(scenario)
+
+
+def test_mock_supported_wrappers_forward_their_actions():
+    async def scenario(c, mock):
+        for _ in range(8):
+            await c.call_tool("add_note", {"pitch": 60, "duration": QUARTER})
+        await c.call_tool("go_to_beginning_of_score", {})
+        await c.call_tool("go_to_final_measure", {})
+        await c.call_tool("get_cursor_info", {})
+        await c.call_tool("add_lyrics", {"lyrics": ["la"]})
+        await c.call_tool("add_dynamic", {"dynamic": "mf"})
+        await c.call_tool("add_hairpin", {"hairpin": "crescendo"})
+        await c.call_tool("set_clef", {"clef": "treble"})
+        await c.call_tool("set_key_signature", {"fifths": 2})
+        await c.call_tool("go_to_beginning_of_score", {})
+        await c.call_tool("edit_note", {"pitch": 61})
+        await c.call_tool("transpose_selected_notes", {"semitones": 1})
+        await c.call_tool("add_instrument", {"instrument_id": "keyboard.piano"})
+        await c.call_tool("set_time_signature", {"numerator": 3, "denominator": 4})
+        await c.call_tool(
+            "color_range", {"start_measure": 1, "end_measure": 1}
+        )
+        await c.call_tool(
+            "add_articulation",
+            {"start_measure": 1, "pitches": [60], "symbol": "accent"},
+        )
+        await c.call_tool("highlight_symbols", {})
+        await c.call_tool("clear_highlights", {})
+        await c.call_tool("get_style", {"keys": ["createMultiMeasureRests"]})
+        await c.call_tool("set_style", {"styles": {"repeatPlayCountShow": True}})
+        await c.call_tool(
+            "set_repeat_barlines", {"start_measure": 1, "end_measure": 2}
+        )
+        await c.call_tool(
+            "set_measure_stretch", {"start_measure": 1, "stretch": 1.2}
+        )
+        await c.call_tool("set_chord_symbol", {"measure": 1, "chord": "C"})
+        await c.call_tool(
+            "move_chord_symbol", {"measure": 1, "to_measure": 2}
+        )
+        await c.call_tool(
+            "set_properties",
+            {"kinds": ["chord_symbols"], "font_size": 11},
+        )
+        await c.call_tool("delete_measures", {"start_measure": 4})
+        await c.call_tool("play_score", {})
+        await c.call_tool("stop_playback", {})
+        await c.call_tool("rewind_playback", {})
+
+        expected = {
+            "goToBeginningOfScore",
+            "goToFinalMeasure",
+            "getCursorInfo",
+            "addLyrics",
+            "addDynamic",
+            "addHairpin",
+            "setClef",
+            "setKeySignature",
+            "editNote",
+            "transposeSelectedNotes",
+            "addInstrument",
+            "setTimeSignature",
+            "colorRange",
+            "addArticulation",
+            "highlightSymbols",
+            "clearHighlights",
+            "getStyle",
+            "setStyle",
+            "setRepeatBarlines",
+            "setMeasureStretch",
+            "setChordSymbol",
+            "moveChordSymbol",
+            "setProperties",
+            "deleteMeasures",
+        }
+        assert expected <= {command["action"] for command in mock.commands}
+
+    run_with_mock(scenario, MockScore(measures=4))
+
+
+def test_semantic_notation_annotations_find_and_remove():
+    async def scenario(c, mock):
+        await c.call_tool("add_dynamic", {"dynamic": "mf"})
+        await c.call_tool("add_hairpin", {"hairpin": "crescendo"})
+        await c.call_tool("set_clef", {"clef": "bass"})
+        await c.call_tool("set_key_signature", {"fifths": 2})
+        found = await c.call_tool(
+            "find_elements",
+            {"kinds": ["dynamics", "hairpins", "clefs", "key_signatures"]},
+        )
+        assert {item["kind"] for item in found.data["elements"]} == {
+            "dynamics", "hairpins", "clefs", "key_signatures"
+        }
+        removed = await c.call_tool(
+            "remove_annotations",
+            {"kinds": ["dynamics", "hairpins", "clefs", "key_signatures"]},
+        )
+        assert all(removed.data["removed"][kind] == 1 for kind in (
+            "dynamics", "hairpins", "clefs", "key_signatures"
+        ))
+
+    run_with_mock(scenario, MockScore(measures=2))
+
+
+def test_score_file_tools_use_explicit_paths_and_lifecycle_actions(tmp_path):
+    score_path = tmp_path / "score.mscx"
+    score_path.write_text(
+        '<?xml version="1.0"?><museScore version="4.70"><Score>'
+        '<Part id="1"><Staff id="1"/><trackName>Piano</trackName></Part>'
+        '<Staff id="1"><Measure><voice><Rest/><BarLine/></voice></Measure>'
+        "</Staff></Score></museScore>"
+    )
+
+    async def scenario(c, mock):
+        mock.score.file_path = str(score_path)
+        await c.call_tool("save_score", {"score_path": str(score_path)})
+        exported = tmp_path / "score.pdf"
+        result = await c.call_tool(
+            "export_score",
+            {"path": str(exported), "format": "pdf"},
+        )
+        assert result.structured_content["path"] == str(exported)
+        assert exported.is_file()
+        await c.call_tool("open_score", {"path": str(score_path)})
+        assert mock.commands[-1]["action"] == "scoreFileInfo"
+        assert mock.opened[-1] == str(score_path)
+
+    run_with_mock(scenario, MockScore(measures=1))
 
 
 def test_a_refused_command_is_a_tool_error():
@@ -267,6 +477,26 @@ def test_get_score_json_for_selected_staves():
         assert set(analysis["measures"][0]["elements"]) == {"staff1"}
 
     run_with_mock(scenario, demo_score())
+
+
+def test_get_score_json_exposes_structured_notation_metadata():
+    async def scenario(c, mock):
+        analysis = (
+            await c.call_tool("get_score", {"format": "json"})
+        ).data
+        assert analysis["metadata"]["timeSignatures"] == [
+            {
+                "measure": 1,
+                "startTick": 0,
+                "value": {"numerator": 4, "denominator": 4},
+            }
+        ]
+        assert analysis["metadata"]["clefs"] == []
+        assert analysis["metadata"]["keySignatures"] == []
+        assert analysis["metadata"]["unsupported"] == []
+        assert analysis["metadata"]["warnings"] == []
+
+    run_with_mock(scenario, MockScore(measures=2))
 
 
 def test_get_score_lists_markers_jumps_and_breaks():
@@ -716,6 +946,33 @@ def test_set_style_returns_the_values_read_back():
     run_with_mock(scenario)
 
 
+def test_staff_metadata_visibility_parts_and_layout_tools():
+    async def scenario(c, mock):
+        metadata = (await c.call_tool("get_staff_metadata", {"staff": 0})).data
+        assert metadata["partName"] == "Part 1"
+        assert metadata["visible"] is True
+
+        hidden = (await c.call_tool(
+            "set_staff_visibility", {"staff": 0, "visible": False}
+        )).data
+        assert hidden["visible"] is False
+        assert (await c.call_tool("get_staff_metadata", {"staff": 0})).data[
+            "visible"
+        ] is False
+
+        parts = (await c.call_tool("list_parts", {})).data
+        assert parts["parts"][0]["staves"] == [0]
+
+        layout = (await c.call_tool("get_layout", {"keys": ["minMeasureWidth"]})).data
+        assert layout["styles"]["minMeasureWidth"] == 10.0
+        changed = (await c.call_tool(
+            "set_layout", {"styles": {"minMeasureWidth": 12.0}}
+        )).data
+        assert changed == {"minMeasureWidth": 12.0}
+
+    run_with_mock(scenario)
+
+
 def test_set_style_refuses_an_unknown_key():
     async def scenario(c, mock):
         result = await c.call_tool(
@@ -791,6 +1048,20 @@ def test_navigation_returns_lilypond_for_the_selection():
         assert "c'4" in text and "c2 g2" in text
 
     run_with_mock(scenario, demo_score())
+
+
+def test_markings_use_the_measure_time_signature_for_beats():
+    score = MockScore(measures=1)
+    score.time_signature = (6, 8)
+    score.markings.append(
+        {"staff": 0, "startTick": 720, "name": "Dynamic", "text": "mf"}
+    )
+
+    async def scenario(c, mock):
+        text = (await c.call_tool("get_score", {})).content[0].text
+        assert "bar 1 beat 4, staff 0: Dynamic mf" in text
+
+    run_with_mock(scenario, score)
 
 
 def test_get_score_shows_ties():
@@ -1341,6 +1612,22 @@ def test_apply_measure_repeats_edits_file_and_reloads(tmp_path, monkeypatch):
     run_with_mock(scenario, open_in_mock(path))
 
 
+def test_file_edits_refuse_unsaved_scores_without_save_dialog(tmp_path, monkeypatch):
+    jazz_copy(tmp_path, monkeypatch)
+
+    async def scenario(c, mock):
+        result = await c.call_tool(
+            "set_end_notes",
+            {"lines": ["x"]},
+            raise_on_error=False,
+        )
+        assert result.is_error
+        assert "has not been saved" in result.content[0].text
+        assert "saveScore" not in [command["action"] for command in mock.commands]
+
+    run_with_mock(scenario, MockScore(staves=2, measures=8))
+
+
 def test_apply_measure_repeats_without_changes_does_not_reload(
     tmp_path, monkeypatch
 ):
@@ -1356,6 +1643,24 @@ def test_apply_measure_repeats_without_changes_does_not_reload(
         assert result["skipped"] and not result["applied"]
         assert "backup" not in result and mock.opened == []
         assert not (tmp_path / "backups").exists()
+
+    run_with_mock(scenario, open_in_mock(path))
+
+
+def test_restore_backup_rejects_a_backup_from_another_score(tmp_path, monkeypatch):
+    path = jazz_copy(tmp_path, monkeypatch)
+    other = tmp_path / "Other.mscz"
+    shutil.copy(JAZZ, other)
+
+    async def scenario(c, mock):
+        result = await c.call_tool(
+            "restore_backup",
+            {"backup": str(other), "score_path": str(path)},
+            raise_on_error=False,
+        )
+        assert result.is_error
+        assert "score identity does not match" in result.content[0].text
+        assert mock.opened == []
 
     run_with_mock(scenario, open_in_mock(path))
 
@@ -1557,6 +1862,24 @@ def test_make_part_score_reopens_the_original_if_the_copy_cannot_be_opened(
         assert mock.score.num_staves == 4
 
     run_with_mock(scenario, score)
+
+
+def test_reopen_failure_keeps_part_fallback_for_a_later_retry(tmp_path, monkeypatch):
+    from src.tools import score_file
+
+    source = quartet_copy(tmp_path, monkeypatch)
+    target = tmp_path / "Quartet - Vc.mscz"
+    score_file.PART_SOURCES[target] = source
+
+    async def scenario(c, mock):
+        import server
+
+        mock.opens_in_new_window = True
+        first = await score_file.reopen_in_place(server.client, target)
+        assert not first["reopened"]
+        assert score_file.PART_SOURCES[target] == source
+
+    run_with_mock(scenario, open_in_mock(source, score=patterned_score("AAAA")))
 
 
 def test_make_part_score_in_place_removes_parts_from_the_open_score(
@@ -2056,6 +2379,11 @@ def test_remove_annotations_and_reset_numbering():
             )
         ).data
         assert everything["removed"] == {
+            "dynamics": 0,
+            "hairpins": 0,
+            "clefs": 0,
+            "key_signatures": 0,
+            "lyrics": 0,
             "texts": 2,
             "labels": 1,
             "rehearsal_marks": 1,

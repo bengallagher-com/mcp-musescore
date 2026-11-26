@@ -44,3 +44,26 @@ def test_tool_forwards_command_to_musescore(monkeypatch):
 
     run(call())
     assert calls == [("appendMeasure", {"count": 2})]
+
+
+def test_capabilities_tool_forwards_command_to_musescore(monkeypatch):
+    calls = []
+    expected = {
+        "applicationVersion": "4.7.0",
+        "pluginVersion": "2.0",
+        "capabilities": {"repeatBarlines": True, "numberBarsAsPlayed": True},
+    }
+
+    async def fake_request(action, params=None):
+        calls.append((action, params))
+        return expected
+
+    monkeypatch.setattr(server.client, "request", fake_request)
+
+    async def call():
+        async with Client(server.mcp) as client:
+            return await client.call_tool("get_musescore_capabilities", {})
+
+    result = run(call())
+    assert result.data == expected
+    assert calls == [("getCapabilities", None)]

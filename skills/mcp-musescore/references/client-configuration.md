@@ -62,6 +62,8 @@ Add this object under `mcpServers` in the Claude Desktop configuration, adapting
 
 The server is stdio. Do not configure `ws://localhost:8765` as the MCP endpoint; that port belongs to the MuseScore plugin and is not an MCP transport.
 
+After the client starts the server, the first score operation connects on demand. The client should call `ping_musescore`, then `get_musescore_capabilities` before version-gated operations. The capability response is a live MuseScore/plugin handshake, not a client configuration setting.
+
 ## Other MCP clients
 
 Choose a local/stdio server entry with the venv Python as the command and `server.py` as its only argument. If the client starts the server on demand, no separate background backend is needed. The MuseScore plugin still has to be running for tool calls to succeed.

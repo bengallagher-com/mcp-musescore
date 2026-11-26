@@ -7,6 +7,7 @@ from fastmcp.exceptions import ToolError
 
 from ..bars import BAR_HELP, Bar, bar_numbers
 from ..client import MuseScoreClient
+from ..utils.score_semantics import beat_number
 
 GET_SCORE_WINDOW = 16
 
@@ -58,6 +59,16 @@ def setup_connection_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
         if reply.get("status") != "success" or reply.get("result") != "pong":
             raise ToolError(f"The plugin did not answer the ping: {reply}")
         return {"success": True, "message": "pong"}
+
+    @mcp.tool(
+        description=(
+            "Report the connected MuseScore application and plugin versions, "
+            "plus boolean capabilities for version-gated features."
+        ),
+        tags={"connection"},
+    )
+    async def get_musescore_capabilities():
+        return await client.request("getCapabilities")
 
     @mcp.tool(
         description=(
@@ -134,7 +145,7 @@ def setup_connection_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
                 for el in m.get("measureElements", [])
             ]
             markings += [
-                f"bar {m['label']} beat {(mk['startTick'] - m['startTick']) / 480 + 1:g}, "
+                f"bar {m['label']} beat {beat_number(m, mk['startTick']):g}, "
                 f"staff {mk['staff']}: {mk['name']} {marking_text(mk)}".rstrip()
                 + (" (highlighted)" if mk.get("highlighted") else "")
                 for mk in m.get("markings", [])

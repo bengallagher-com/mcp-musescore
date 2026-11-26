@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-- MuseScore 4.7 or newer (see [Version requirements](tools.md#version-requirements)). MuseScore 3 is not supported.
+- MuseScore 4.7+ (see [Version requirements](tools.md#version-requirements)). MuseScore 3 is not supported.
 - Python 3.13+
 - Claude Desktop or compatible MCP client
 
@@ -54,7 +54,7 @@ ln -sfn "$PWD/musescore-mcp-websocket.qml" ~/Documents/MuseScore4/Plugins/musesc
 2. Get the code and install the dependencies (uv also downloads a matching Python if you don't have one):
 
    ```bash
-   git clone https://github.com/ghchen99/mcp-musescore.git
+   git clone https://github.com/bengallagher-com/mcp-musescore.git
    cd mcp-musescore
    uv sync
    ```
@@ -102,7 +102,7 @@ Or add it manually to your Claude Desktop configuration file:
 <summary>Without uv (manual virtual environment)</summary>
 
 ```bash
-git clone <your-repo>
+git clone https://github.com/bengallagher-com/mcp-musescore.git
 cd mcp-musescore
 python -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate

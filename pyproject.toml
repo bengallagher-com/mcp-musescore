@@ -27,9 +27,9 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/ghchen99/mcp-musescore"
-Issues = "https://github.com/ghchen99/mcp-musescore/issues"
-Documentation = "https://github.com/ghchen99/mcp-musescore/tree/main/docs"
+Repository = "https://github.com/bengallagher-com/mcp-musescore"
+Issues = "https://github.com/bengallagher-com/mcp-musescore/issues"
+Documentation = "https://github.com/bengallagher-com/mcp-musescore/tree/main/docs"
 
 [dependency-groups]
 dev = [

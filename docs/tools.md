@@ -7,10 +7,26 @@ Bars are named as printed in the score, the way the user names them, and staff i
 Repeats, drum charts and drum notation have [their own page](drum-charts.md).
 
 ## Reading the Score
-- `get_score(start_measure, end_measure, staves, format)` - Read the score as LilyPond (`format="json"` for the raw analysis), 16 measures at a time by default, optionally only some staves. Each staff is reported with its instrument name, and markings such as dynamics and chord symbols are listed per measure, along with the measure's own markers (Segno, Coda, To Coda, Fine), jumps (D.S. al Coda…) and line, page and section breaks. A chord symbol imported from MusicXML shows as `Harmony (name not readable: save the score, close it and open it again; saving alone is not enough)` until then
+- `get_score(start_measure, end_measure, staves, format)` - Read the score as LilyPond (`format="json"` for the raw analysis), 16 measures at a time by default, optionally only some staves. Each staff is reported with its instrument name, and markings such as dynamics, hairpins, clefs, key signatures, lyrics, and chord symbols are listed per measure, along with the measure's own markers (Segno, Coda, To Coda, Fine), jumps (D.S. al Coda…) and line, page and section breaks. A chord symbol imported from MusicXML shows as `Harmony (name not readable: save the score, close it and open it again; saving alone is not enough)` until then
 - `render(page, measures)` - Show the score as MuseScore engraves it, as an image, to check layout that the text can't show: overlapping chord symbols, marker placement, system breaks, spacing. `page=N` gives a whole page (default page 1), fitted to 1568 px; `measures="5-8"` crops those bars at 25 px per staff space, with everything attached to them (chord symbols, texts, lyrics, markers such as a To Coda past the barline) and a small margin, as they stand on their systems: the systems are cut in one piece per page (what stands between them shows once, and nothing of the systems above and below), and their other bars are left blank. Bars inside a multi-measure rest can't be cropped; render their page instead. `measures` names bars as printed in the score, and so does the caption
+- `save_score(score_path)` - Save the open score to an explicit existing `.mscz` or `.mscx` file after verifying that its score identity and shape match. It never opens a Save dialog or chooses a path
+- `open_score(path)` - Save and identify the current score, then close it and open an explicit existing `.mscz` or `.mscx` path in the same plugin window. If opening fails, the current score is reopened as a fallback
+- `export_score(path, format, overwrite)` - Export to an explicit matching `.pdf`, `.svg`, `.png`, `.mxl`, or `.musicxml` path. Existing files are preserved unless `overwrite=true`. The plugin's `writeScore` route does not support `.mscz` or `.mscx` writes, so those formats are refused
 - `ping_musescore()` - Test connection to MuseScore
 - `connect_to_musescore()` - Establish WebSocket connection
+- `get_musescore_capabilities()` - Report MuseScore application/plugin versions and boolean capabilities for version-gated features
+
+## Playback
+- `play_score` - Dispatch MuseScore playback from its current playback position. The plugin confirms dispatch, not audible output.
+- `stop_playback` - Dispatch the MuseScore stop action. Playback state is not readable through the plugin API.
+- `rewind_playback` - Dispatch rewind to the beginning. Arbitrary seeking is not exposed by MuseScore 4.7's plugin API.
+- `get_playback_status` - Unsupported: MuseScore 4.7's plugin API does not expose whether playback is active.
+- `get_playback_position` - Unsupported: MuseScore 4.7's plugin API does not expose the playback caret position.
+
+## Score Files
+- `save_score(score_path)` - Save the open score through MuseScore and locate its file.
+- `open_score(score_path)` - Open an explicit `.mscz` or `.mscx` score path.
+- `export_score(score_path, format, overwrite)` - Export the open score to an explicit PDF, SVG, PNG, MusicXML, or MXL path.
 
 ## Navigation & Cursor Control
 - `get_cursor_info()` - Get current cursor position and selection info
@@ -36,6 +52,14 @@ Navigation results come back as LilyPond with measure, beat and staff metadata.
 - `add_tuplet(duration, ratio, advance_cursor_after_action)` - Add an empty tuplet (triplets, etc.); `duration` is its total length, e.g. a quarter for a triplet of eighths. By default the cursor stays on its first slot, so the following `add_note` calls fill it slot by slot; with `advance_cursor_after_action=True` it moves past the whole tuplet
 - `add_lyrics(lyrics, verse)` - Add lyric syllables to consecutive notes from the cursor, one entry per note (rests are skipped). End a syllable with `-` to hyphenate it to the next one; use `"_"` for a note that holds the previous syllable (a melisma), which then gets an extender line. For example, "Glo-ri-a" sung over five notes, with "ri" held for three: `["Glo-", "ri", "_", "_", "a"]`
 
+## Core Notation Editing
+- `add_dynamic(dynamic)` - Add a dynamic such as `p`, `mf`, or `ff` at the cursor
+- `add_hairpin(hairpin)` - Add a `crescendo` or `diminuendo` across the current selection
+- `set_clef(clef)` - Add a visible `treble`, `bass`, `alto`, `tenor`, or `percussion` clef change
+- `set_key_signature(fifths, mode)` - Add a key signature from -7 to 7 fifths in `major` or `minor` mode
+- `edit_note(pitch, duration)` - Edit the pitch and/or duration of exactly one selected single-note chord
+- `transpose_selected_notes(semitones)` - Transpose notes in the current selection by a chromatic interval
+
 ## Measures, Time & Tempo
 - `insert_measure()` - Insert measure at current position
 - `append_measure(count)` - Add measures to end of score
@@ -47,13 +71,18 @@ Navigation results come back as LilyPond with measure, beat and staff metadata.
 
 ## Staves & Instruments
 - `add_instrument(instrument_id)` - Add a staff/instrument
+- `get_staff_metadata(staff)` - Read the part/instrument identity, drum status, and visibility for one staff
+- `set_staff_visibility(staff, visible)` - Show or hide notation for one staff; this is not playback mute
+- `list_parts()` - List parts with names, instrument IDs, drum status, and staff ranges
 - `set_staff_mute(staff, mute)` - Mute or unmute a staff
 - `set_instrument_sound(staff, instrument_id)` - Change a staff's sound
+- `set_instrument_transposition(staff, instrument_id, transpose_diatonic, transpose_chromatic, instrument_name, score_path)` - Safely edit the written-to-sounding transposition of the exact Part/Instrument owning a staff in the score file; backs up and reloads the score, and reports missing XML fields as warnings
+- `set_staff_metadata(staff, part_name, short_name, track_name, score_path)` - Update saved staff/part display names, backing up and reloading the score
 
 ## Highlighting & Coloring
 - `highlight_notes(start_measure, end_measure, first_staff, last_staff, drums, pitches, start_beat, end_beat, color, opacity)` - Highlighter-pen box around individual hits: as wide as the note, as tall as the whole staff (taller if the note sits above or below it). Pick notes in a chord by drum name (`drums=["crash"]`, `["kick", "snare"]`, `["hi-hat"]`, `["ride"]`, `["tom"]`) or MIDI pitch. Hits close enough to touch share one box
 - `highlight_symbols(start_measure, end_measure, first_staff, last_staff, kinds, mode, color, opacity, clear)` - Time signatures, repeat barlines (with their dots) and measure-repeat signs: a pastel light-blue box around each (`mode="highlight"`) or the symbol itself recolored (`mode="color"`)
-- `highlight_markings(start_measure, end_measure, first_staff, last_staff, types, color, opacity)` - Translucent box behind each dynamic (f, mf, ff) or other marking (staff text, tempo...)
+- `highlight_markings(start_measure, end_measure, first_staff, last_staff, types, color, opacity)` - Translucent box behind each dynamic, hairpin, clef, key signature, or other marking (staff text, tempo...)
 - `highlight_bars(start_measure, end_measure, first_staff, last_staff, color, opacity, start_beat, end_beat)` - Full-height band over whole bars of a staff, following the bars across line breaks
 - `add_label(measure, text, staff, background, border)` - Label in a colored box at a measure, e.g. "Groove x7" or "Fill"
 - `set_score_header(title, subtitle, composer, lyricist, part_name, score_path)` - Tidy the title frame, e.g. subtitle "Drum chart" and a short part name ("Drums") instead of a long one that runs into the title
@@ -62,7 +91,7 @@ Navigation results come back as LilyPond with measure, beat and staff metadata.
 - `add_text(measure, text, staff, beat, size, italic, bold, color, placement, kind)` - Free text with its own look; by default a small, italic, light-grey cue above the staff, e.g. the first words of each section as a reminder for the player
 - `color_range(start_measure, end_measure, first_staff, last_staff, color, voices, start_beat, end_beat)` / `clear_color(...)` - Recolor the notes and rests themselves (grace notes such as flams included), or reset them to black
 - `clear_highlights(start_measure, end_measure, first_staff, last_staff, kinds)` - Remove highlight boxes and bands, marking boxes and labels (note colors are reset with `clear_color`)
-- `remove_annotations(start_measure, end_measure, first_staff, last_staff, kinds, contains, exact, beat)` - Remove added texts, labels, rehearsal marks, tempo markings, voltas, markers (Segno, Coda, To Coda, Fine), jumps (D.C., D.S.…), chord symbols or breaks, optionally only those containing (or equal to) a given text, e.g. the `**` marks, or only what is on one beat of each bar (`beat=3`; markers, jumps, voltas and breaks have no beat and stay)
+- `remove_annotations(start_measure, end_measure, first_staff, last_staff, kinds, contains, exact, beat)` - Remove dynamics, hairpins, clefs, key signatures, lyrics, texts, labels, rehearsal marks, tempo markings, voltas, markers (Segno, Coda, To Coda, Fine), jumps (D.C., D.S.…), chord symbols or breaks, optionally only those containing (or equal to) a given text, e.g. the `**` marks, or only what is on one beat of each bar (`beat=3`; markers, jumps, voltas and breaks have no beat and stay)
 
 Everything these tools add can be taken off again, so a chart can be refined step by step; the drum-chart skill lists how to undo each step.
 
@@ -95,17 +124,125 @@ Everything these tools add can be taken off again, so a chart can be refined ste
 - Remove breaks with `remove_annotations(kinds=["breaks"])`
 
 ## Score Style
+- `get_layout(keys)` / `set_layout(styles)` - Read or change layout-related style keys through the validated style API; unsupported keys are reported or refused
 - `get_style(keys)` - Read style settings (Format → Style) by MuseScore's internal key, e.g. `createMultiMeasureRests`; keys MuseScore doesn't have are listed under `unknown`
 - `set_style(styles)` - Change style settings, given as `{key: value}`. An unknown key is refused (the settings before it stay applied), and each value is returned as MuseScore reads it back
 
 ## Batch Operations
 - `processSequence(sequence)` - Execute multiple plugin commands in one call (camelCase action names, see the tool description). The first step that fails stops the sequence and is reported as an error naming the step; the steps before it stay applied
 
+## Complete Tool Registry
+
+The table below is the complete public registry. The detailed descriptions above are grouped by use case.
+
+| Tool |
+|---|
+| `connect_to_musescore` |
+| `ping_musescore` |
+| `get_musescore_capabilities` |
+| `get_score` |
+| `render` |
+| `save_score` |
+| `open_score` |
+| `export_score` |
+| `play_score` |
+| `stop_playback` |
+| `rewind_playback` |
+| `get_playback_status` |
+| `get_playback_position` |
+| `get_cursor_info` |
+| `go_to_measure` |
+| `go_to_final_measure` |
+| `go_to_beginning_of_score` |
+| `next_element` |
+| `prev_element` |
+| `next_staff` |
+| `prev_staff` |
+| `select_current_measure` |
+| `select_custom_range` |
+| `add_note` |
+| `add_tie` |
+| `add_tied_note` |
+| `add_rest` |
+| `add_tuplet` |
+| `add_lyrics` |
+| `add_dynamic` |
+| `add_hairpin` |
+| `set_clef` |
+| `set_key_signature` |
+| `edit_note` |
+| `transpose_selected_notes` |
+| `insert_measure` |
+| `append_measure` |
+| `delete_selection` |
+| `delete_measures` |
+| `undo` |
+| `add_instrument` |
+| `get_staff_metadata` |
+| `set_staff_visibility` |
+| `list_parts` |
+| `set_staff_mute` |
+| `set_instrument_sound` |
+| `set_instrument_transposition` |
+| `set_staff_metadata` |
+| `play_score` |
+| `stop_playback` |
+| `rewind_playback` |
+| `get_playback_status` |
+| `get_playback_position` |
+| `set_time_signature` |
+| `set_tempo` |
+| `get_style` |
+| `set_style` |
+| `get_layout` |
+| `set_layout` |
+| `find_repeated_measures` |
+| `set_repeat_barlines` |
+| `add_volta` |
+| `prepare_measure_repeat` |
+| `color_range` |
+| `clear_color` |
+| `highlight_bars` |
+| `highlight_notes` |
+| `highlight_symbols` |
+| `highlight_markings` |
+| `add_text` |
+| `remove_annotations` |
+| `add_label` |
+| `clear_highlights` |
+| `label_section_counts` |
+| `song_structure` |
+| `find_groove_sections` |
+| `apply_measure_repeats` |
+| `set_score_header` |
+| `set_end_notes` |
+| `set_song_structure` |
+| `restore_backup` |
+| `collapse_to_repeat` |
+| `simplify_roll` |
+| `add_articulation` |
+| `remove_articulations` |
+| `beam_over_rests` |
+| `ghost_notes` |
+| `make_part_score` |
+| `add_rehearsal_mark` |
+| `set_chord_symbol` |
+| `move_chord_symbol` |
+| `add_break` |
+| `set_measures_per_system` |
+| `find_elements` |
+| `set_properties` |
+| `set_measure_stretch` |
+| `add_marker` |
+| `number_bars_as_played` |
+| `set_measure_number` |
+| `processSequence` |
+
 ## Version requirements
 
-MuseScore 4.7 is the minimum version; MuseScore 3 is not supported. CI runs the full test suite on MuseScore 4.7.0 and on the latest release.
+MuseScore 4.7+ is required; MuseScore 3 is not supported. CI runs the full test suite on MuseScore 4.7.0 and on the latest release.
 
-On MuseScore 4.6, most tools work, but some do not: `clear_highlights` and `remove_annotations` (for voltas) find nothing to remove, and `make_part_score(in_place=True)` needs plugin functions added in 4.7.
+The MuseScore Handbook `llms.txt` currently contains stale MuseScore 3 metadata. This project follows the supported MuseScore 4.7+ runtime and does not use that metadata as a version requirement.
 
 | Feature | MuseScore |
 |---|---|

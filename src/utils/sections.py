@@ -25,6 +25,7 @@ from .repetition import (
     core_fingerprint,
     staff_fingerprints,
 )
+from .score_semantics import beat_ticks
 
 PHRASE_LENGTHS = (1, 2, 4)
 
@@ -96,18 +97,19 @@ def similarity(a: Set[Event], b: Set[Event]) -> float:
     return len(a & b) / len(a | b)
 
 
-def describe(events: Set[Event]) -> List[str]:
+def describe(events: Set[Event], ticks_per_beat: int = 480) -> List[str]:
     """Describe hits in words, in order.
 
     Args:
         events (Set[Event]): The hits, as (tick, pitch).
+        ticks_per_beat (int): The measure's tick length per notated beat.
 
     Returns:
         descriptions (List[str]): One per hit, e.g. "kick on beat 2.5".
     """
     out = []
     for tick, pitch in sorted(events):
-        beat = tick / TICKS_PER_BEAT + 1
+        beat = tick / ticks_per_beat + 1
         beat_text = f"{beat:g}"
         out.append(
             f"{DRUM_NAMES.get(pitch, f'pitch {pitch}')} on beat {beat_text}"
@@ -249,6 +251,7 @@ def plan_runs(
         start (int): The index of the first bar to plan.
         end (int): The index of the last bar to plan.
         phrase_starts (Iterable[int]): Indices where a new phrase starts.
+        beat_ticks_by_bar (Sequence[int]): Tick lengths per measure beat.
 
     Returns:
         plan (List[Tuple[int, int, int]]): The (first bar index, phrase length,
@@ -307,6 +310,7 @@ def phrase_runs(
     start: int,
     end: int,
     phrase_starts: Iterable[int] = (),
+    beat_ticks_by_bar: Sequence[int] = (),
 ) -> List[Dict[str, Any]]:
     """Describe the runs of plan_runs, with crash marks and dropped hits.
 
@@ -317,6 +321,7 @@ def phrase_runs(
         start (int): The index of the first bar to plan.
         end (int): The index of the last bar to plan.
         phrase_starts (Iterable[int]): Indices where a new phrase starts.
+        beat_ticks_by_bar (Sequence[int]): Tick lengths per measure beat.
 
     Returns:
         runs (List[Dict[str, Any]]): Per run: "start", "end", "phrase_bars",
@@ -349,8 +354,18 @@ def phrase_runs(
                 dropped.append(
                     {
                         "bar": numbers[b],
-                        "extra": describe(extra),
-                        "missing": describe(missing),
+                        "extra": describe(
+                            extra,
+                            beat_ticks_by_bar[b]
+                            if b < len(beat_ticks_by_bar)
+                            else TICKS_PER_BEAT,
+                        ),
+                        "missing": describe(
+                            missing,
+                            beat_ticks_by_bar[b]
+                            if b < len(beat_ticks_by_bar)
+                            else TICKS_PER_BEAT,
+                        ),
                     }
                 )
         runs.append(
@@ -447,7 +462,17 @@ def find_sections(
     phrase_starts |= {f + 1 for *_, fills in spans for f in fills}
     phrase_starts |= {b for b in range(n) if _crash_on_one(events[b])}
     all_runs = (
-        phrase_runs(core, events, numbers, 0, n - 1, phrase_starts) if n else []
+        phrase_runs(
+            core,
+            events,
+            numbers,
+            0,
+            n - 1,
+            phrase_starts,
+            [beat_ticks(m) for m in measures],
+        )
+        if n
+        else []
     )
     in_runs = {
         b for run in all_runs for b in range(run["start"], run["end"] + 1)
@@ -469,8 +494,14 @@ def find_sections(
                     "similarity": round(
                         similarity(events[b], events[groove]), 2
                     ),
-                    "extra": describe(events[b] - events[groove]),
-                    "missing": describe(events[groove] - events[b]),
+                        "extra": describe(
+                            events[b] - events[groove],
+                            beat_ticks(measures[b]),
+                        ),
+                        "missing": describe(
+                            events[groove] - events[b],
+                            beat_ticks(measures[b]),
+                        ),
                 }
                 for b in near
             ],
