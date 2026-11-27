@@ -15,6 +15,7 @@
 - **Plugin not appearing**: Check the `.qml` file is in the correct plugins directory (on Ubuntu with Snap or Flatpak, see [Ubuntu](setup.md#ubuntu))
 - **Plugin listed as "musescore-mcp-websocket"**: you have an older copy of the plugin without its `title`; update the `.qml` file and restart MuseScore
 - **Plugin won't enable**: Restart MuseScore after placing the plugin file
+- **Plugins → MuseScore API Server appears to do nothing**: update the plugin, fully restart MuseScore so it reloads the dialog metadata, and run the menu item again. If the window stays at **Waiting for a client**, run the bridge ping check above. MuseScore's `listen()` call does not report bind failures, so check whether another MuseScore instance is using port 8765. If **Restart Server** is unavailable, quit and reopen MuseScore to restart the listener.
 - **No console output**: Run MuseScore from terminal to see debug messages
 - **New plugin actions are "Unknown command"**: MuseScore is still running the old plugin. Restart MuseScore and run the plugin again
 - **`go_to_measure` reports "Measure: 1" and the next note or time signature lands in bar 1**: an older plugin selected the bar inside an undo command, where the new selection isn't readable yet, so the cursor stayed where it was. Update the `.qml` file and restart the plugin. With an old copy, `go_to_beginning_of_score` followed by `next_element` steps reach the bar instead
@@ -26,7 +27,10 @@
 - **Claude doesn't see new tools, or reading a large score fails with "message too big"**: Claude Desktop is still running an old server process. Quit it completely and start it again, then open a new chat
 
 ## Score Files and Highlights
-- **"Could not find the saved file of the score open in MuseScore"**: save the score once in MuseScore (a new score has no file yet), or pass `score_path`
+- **"The open score has not been saved to a file yet, or its file cannot be found"**: the file tools (`set_score_header`, `set_end_notes`, `apply_measure_repeats`, `make_part_score`, ...) need the score bound to a file. Call `save_score(score_path=...)`: it creates the file for a new score and binds the open score to it. `get_score_path` shows whether a file is known
+- **`save_score` says "MuseScore's command line was not found"**: a new score is written through MuseScore's command-line converter. Set `MUSESCORE_BIN` to the MuseScore executable (macOS: `/Applications/MuseScore 4.app/Contents/MacOS/mscore`), or save the score once in MuseScore with File > Save and run the tool again
+- **The new file lost a highlight or boxed label**: the first `save_score` of a new score goes through MusicXML, which does not carry every MuseScore-only detail; later saves are lossless
+- **"Could not find the saved file of the score open in MuseScore"**: the score has a file, but it carries no known identity yet. Call `save_score` with that file's path, or pass `score_path`
 - **"… is not the file of the score open in MuseScore"** or **"… has N staves and M measures, but the open score has …"**: the file edit was refused to protect the other file; nothing was changed. Save the open score and try again without `score_path`
 - **Working in a part's tab** (e.g. the drum part of a full score): file edits first save that part as its own score, `<score> - <part>.mscz`, and open it in place of the full score, whose file is backed up and left unchanged
 - **Opening another score while the plugin runs**: MuseScore 4 opens it in a new window, which the plugin can't reach; the plugin keeps working on the score in its own window. Tools that switch scores (`make_part_score`, the file edits) close the current score first and verify the switch

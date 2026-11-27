@@ -68,7 +68,8 @@ def run_with_mock(scenario, score=None):
 def test_ping_reaches_plugin():
     async def scenario(c, mock):
         await c.call_tool("ping_musescore", {})
-        assert mock.commands == [{"action": "ping", "params": {}}]
+        commands = [cmd for cmd in mock.commands if cmd["action"] != "subscribeEvents"]
+        assert commands == [{"action": "ping", "params": {}}]
 
     run_with_mock(scenario)
 
@@ -89,7 +90,8 @@ def test_capabilities_report_mock_versions_and_gates():
                 "removeParts": False,
             },
         }
-        assert mock.commands == [{"action": "getCapabilities", "params": {}}]
+        commands = [cmd for cmd in mock.commands if cmd["action"] != "subscribeEvents"]
+        assert commands == [{"action": "getCapabilities", "params": {}}]
 
     run_with_mock(scenario, score)
 
@@ -98,7 +100,8 @@ def test_add_tuplet_leaves_the_cursor_on_its_first_slot_by_default():
     async def scenario(c, mock):
         # The mock has no addTuplet: only the command the tool sends matters
         await c.call_tool("add_tuplet", {}, raise_on_error=False)
-        (command,) = mock.commands
+        commands = [cmd for cmd in mock.commands if cmd["action"] != "subscribeEvents"]
+        (command,) = commands
         assert command["action"] == "addTuplet"
         assert command["params"]["advanceCursorAfterAction"] is False
 
@@ -254,7 +257,6 @@ def test_mock_supported_wrappers_forward_their_actions():
         await c.call_tool("set_clef", {"clef": "treble"})
         await c.call_tool("set_key_signature", {"fifths": 2})
         await c.call_tool("get_key_signature", {})
-        await c.call_tool("add_grace_note", {"pitch": 60}, raise_on_error=False)
         await c.call_tool("add_tremolo", {"slashes": 3}, raise_on_error=False)
         await c.call_tool("go_to_beginning_of_score", {})
         await c.call_tool("edit_note", {"pitch": 61})
@@ -357,6 +359,7 @@ def test_score_file_tools_use_explicit_paths_and_lifecycle_actions(tmp_path):
 
     async def scenario(c, mock):
         mock.score.file_path = str(score_path)
+        mock.score.score_name = score_path.stem
         await c.call_tool("save_score", {"score_path": str(score_path)})
         exported = tmp_path / "score.pdf"
         result = await c.call_tool(
@@ -1555,13 +1558,23 @@ def jazz_copy(tmp_path, monkeypatch):
     return path
 
 
-def open_in_mock(path, staves=2, measures=8, score=None):
+def open_in_mock(path, staves=2, measures=8, score=None, *, bound=True):
     """Make a mock score shaped like the file, and saved in it.
 
-    The example has 2 staves and 8 measures.
+    The example has 2 staves and 8 measures. When ``bound`` is True (default),
+    the mock score and file carry a matching score ID so file tools treat the
+    score as already saved to ``path`` without needing a prior ``save_score``.
     """
+    from src.mscz.locate import read_score_id, write_score_id
+
     score = score or MockScore(staves=staves, measures=measures)
     score.file_path = str(path)
+    score.score_name = Path(path).stem
+    if bound:
+        score_id = read_score_id(Path(path)) or score.score_id or "mcp-test-bound"
+        if read_score_id(Path(path)) != score_id:
+            write_score_id(Path(path), score_id)
+        score.score_id = score_id
     return score
 
 
@@ -1888,9 +1901,13 @@ def test_reopen_failure_keeps_part_fallback_for_a_later_retry(tmp_path, monkeypa
 def test_make_part_score_in_place_removes_parts_from_the_open_score(
     tmp_path, monkeypatch
 ):
+    import zipfile
+
     source = quartet_copy(tmp_path, monkeypatch)
     score = open_in_mock(
-        source, score=patterned_score("AAAA", "BBBB", "CCCC", "DDDD")
+        source,
+        score=patterned_score("AAAA", "BBBB", "CCCC", "DDDD"),
+        bound=False,
     )
 
     async def scenario(c, mock):
@@ -1911,10 +1928,9 @@ def test_make_part_score_in_place_removes_parts_from_the_open_score(
         (export,) = result[
             "full_score_backups"
         ]  # the file was never saved with this score's ID, so no copy
-        assert (
-            export.endswith(".full-score.mxl")
-            and Path(export).read_text() == "exported 4 staves"
-        )
+        assert export.endswith(".full-score.mxl")
+        with zipfile.ZipFile(export) as archive:
+            assert "staves=4" in archive.read("score.xml").decode()
         assert result["incomplete_bars"] == [] and result["warnings"] == []
 
     run_with_mock(scenario, score)
@@ -2600,7 +2616,7 @@ def test_file_edits_in_a_part_tab_detach_the_part_first(tmp_path, monkeypatch):
         "MUSESCORE_DATA_DIR", str(tmp_path / "no-musescore-data")
     )
     full, entry = score_with_part(tmp_path, score_id="mcp-part-1")
-    score = open_in_mock(full, score=patterned_score("DDDD"))
+    score = open_in_mock(full, score=patterned_score("DDDD"), bound=False)
     score.score_id, score.part_entry = "mcp-part-1", entry
 
     async def scenario(c, mock):
@@ -2799,3 +2815,189 @@ def test_section_counts_from_the_song_structure():
         assert bad.is_error
 
     run_with_mock(scenario, score)
+
+
+def test_add_slur():
+    async def scenario(c, mock):
+        # Test adding a slur over a range
+        await c.call_tool("add_slur", {
+            "start_measure": 1,
+            "end_measure": 4,
+            "first_staff": 0,
+            "last_staff": 1
+        })
+        commands = [cmd for cmd in mock.commands if cmd["action"] != "subscribeEvents"]
+        assert "addSlur" in [cmd["action"] for cmd in commands]
+
+    run_with_mock(scenario)
+
+
+def test_add_ornament():
+    async def scenario(c, mock):
+        # Test adding various ornaments
+        await c.call_tool("add_ornament", {"ornament": "trill"})
+        await c.call_tool("add_ornament", {"ornament": "mordent"})
+        await c.call_tool("add_ornament", {"ornament": "turn"})
+        commands = [cmd for cmd in mock.commands if cmd["action"] != "subscribeEvents"]
+        assert all(cmd["action"] == "addOrnament" for cmd in commands)
+
+    run_with_mock(scenario)
+
+
+def test_set_note_head_type():
+    async def scenario(c, mock):
+        # Test setting note head types
+        await c.call_tool("set_note_head_type", {"head_type": "normal"})
+        await c.call_tool("set_note_head_type", {"head_type": "cross"})
+        commands = [cmd for cmd in mock.commands if cmd["action"] != "subscribeEvents"]
+        assert all(cmd["action"] == "setNoteHeadType" for cmd in commands)
+        assert all(cmd["params"]["headType"] in ["normal", "cross"] for cmd in commands)
+
+    run_with_mock(scenario)
+
+
+def test_set_barline():
+    async def scenario(c, mock):
+        # Test setting barline types
+        await c.call_tool("set_barline", {
+            "measure": 1,
+            "barline_type": "double"
+        })
+        await c.call_tool("set_barline", {
+            "measure": 2,
+            "barline_type": "final"
+        })
+        commands = [cmd for cmd in mock.commands if cmd["action"] == "setBarline"]
+        assert len(commands) == 2
+        assert [cmd["params"]["barlineType"] for cmd in commands] == ["double", "final"]
+
+    run_with_mock(scenario)
+
+
+def test_add_pedal():
+    async def scenario(c, mock):
+        # Test adding pedal markings
+        await c.call_tool("add_pedal", {"pedal_type": "sustain"})
+        await c.call_tool("add_pedal", {"pedal_type": "sostenuto"})
+        await c.call_tool("add_pedal", {"pedal_type": "una_corda"})
+        commands = [cmd for cmd in mock.commands if cmd["action"] == "addPedal"]
+        assert len(commands) == 3
+        assert [cmd["params"]["pedalType"] for cmd in commands] == ["sustain", "sostenuto", "una_corda"]
+
+    run_with_mock(scenario)
+
+
+def test_add_ottava():
+    async def scenario(c, mock):
+        # Test adding ottava markings
+        await c.call_tool("add_ottava", {"ottava": "8va"})
+        await c.call_tool("add_ottava", {"ottava": "15mb"})
+        commands = [cmd for cmd in mock.commands if cmd["action"] == "addOttava"]
+        assert len(commands) == 2
+        assert [cmd["params"]["ottava"] for cmd in commands] == ["8va", "15mb"]
+
+    run_with_mock(scenario)
+
+
+def test_add_breath_mark(tmp_path, monkeypatch):
+    path = jazz_copy(tmp_path, monkeypatch)
+
+    async def scenario(c, mock):
+        res = (
+            await c.call_tool(
+                "add_breath_mark",
+                {"measure": 1, "kind": "breath", "score_path": str(path)},
+            )
+        ).data
+        assert res["kind"] == "breath" and res["reopened"] is True
+        res2 = (
+            await c.call_tool(
+                "add_breath_mark",
+                {"measure": 1, "kind": "caesura", "score_path": str(path)},
+            )
+        ).data
+        assert res2["kind"] == "caesura" and res2["reopened"] is True
+
+    run_with_mock(scenario, open_in_mock(path))
+
+
+def test_add_arpeggio():
+    async def scenario(c, mock):
+        # Test adding arpeggios
+        await c.call_tool("add_arpeggio", {"kind": "up"})
+        await c.call_tool("add_arpeggio", {"kind": "down_up"})
+        commands = [cmd for cmd in mock.commands if cmd["action"] == "addArpeggio"]
+        assert len(commands) == 2
+        assert [cmd["params"]["kind"] for cmd in commands] == ["up", "down_up"]
+
+    run_with_mock(scenario)
+
+
+def test_add_glissando(tmp_path, monkeypatch):
+    path = jazz_copy(tmp_path, monkeypatch)
+
+    async def scenario(c, mock):
+        res = (
+            await c.call_tool(
+                "add_glissando",
+                {"measure": 1, "kind": "wavy", "score_path": str(path)},
+            )
+        ).data
+        assert res["kind"] == "wavy" and res["reopened"] is True
+
+    run_with_mock(scenario, open_in_mock(path))
+
+
+def test_staff_mute_and_instrument_sound_file_tools(tmp_path, monkeypatch):
+    path = jazz_copy(tmp_path, monkeypatch)
+
+    async def scenario(c, mock):
+        muted = (
+            await c.call_tool(
+                "set_staff_mute",
+                {"staff": 0, "mute": True, "score_path": str(path)},
+            )
+        ).data
+        assert muted["mute"] is True and muted["reopened"] is True
+        changed = (
+            await c.call_tool(
+                "set_instrument_sound",
+                {
+                    "staff": 0,
+                    "instrument_id": "strings.violin",
+                    "program": 40,
+                    "score_path": str(path),
+                },
+            )
+        ).data
+        assert changed["instrument_id"] == "strings.violin"
+        assert changed["program"] == 40
+        assert changed["reopened"] is True
+
+    run_with_mock(scenario, open_in_mock(path))
+
+
+def test_add_fermata():
+    async def scenario(c, mock):
+        # Test adding fermatas
+        await c.call_tool("add_fermata", {"kind": "long"})
+        await c.call_tool("add_fermata", {"kind": "above", "placement": "below"})
+        commands = [cmd for cmd in mock.commands if cmd["action"] == "addFermata"]
+        assert len(commands) == 2
+        assert [cmd["params"]["kind"] for cmd in commands] == ["long", "above"]
+
+    run_with_mock(scenario)
+
+
+def test_new_notation_and_editing_wrappers():
+    async def scenario(c, mock):
+        await c.call_tool("add_grace_note", {"pitch": 61, "kind": "acciaccatura"})
+        await c.call_tool("set_ghost_note", {"ghost": True})
+        await c.call_tool("respell_notes", {"mode": "flats"})
+        await c.call_tool("add_gradual_tempo_change", {"start_measure": 1, "end_measure": 2, "text": "rit."})
+        await c.call_tool("redo", {})
+        actions = [cmd["action"] for cmd in mock.commands]
+        for expected in ("addGraceNote", "setGhostNote", "respellNotes", "addGradualTempoChange", "redo"):
+            assert expected in actions
+
+    run_with_mock(scenario)

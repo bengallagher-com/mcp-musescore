@@ -41,7 +41,9 @@ Ask Claude in plain language; it picks the tools. For example:
    uv run fastmcp install claude-desktop server.py --name musescore --project .
    ```
 
-4. **Start it:** open a score in MuseScore and run **Plugins → MuseScore API Server**. Then restart Claude Desktop and ask it to work on your score. The plugin has to be running whenever Claude uses the tools.
+4. **Start it:** open a score in MuseScore and run **Plugins → MuseScore API Server**. The status window shows **Waiting for a client** until a WebSocket client connects. Use **Restart Server** if your build offers it; otherwise quit and reopen MuseScore and run the plugin again. Then restart Claude Desktop and ask it to work on your score.
+
+   Keep the status window open to watch the last 100 requests. Each row shows the time, action, and outcome; batch requests also show their first few step names. The list follows new requests when you're at the bottom and lets you scroll back through earlier entries.
 
 Other MCP clients, a manual configuration, platform notes and the setup without uv are in [Setup and running](docs/setup.md).
 
@@ -64,7 +66,7 @@ How the [drum-chart skill](docs/skills.md) is used day to day, from a song on [S
    - where the hi-hat is half-open;
    - which cymbal rolls to simplify.
 
-   After your OK it works on its own. The first time it saves the chart, MuseScore asks where (an imported score has no file yet): pick a name like `<song> - drums.mscz`.
+   After your OK it works on its own. An imported score has no file yet, so the skill first asks you where to save it (a name like `<song> - drums.mscz`) and writes it with `save_score`; no Save dialog opens. That first save goes through MusicXML and needs MuseScore's command line (set `MUSESCORE_BIN` if it is not found); later saves are lossless.
 7. **The chart, in the same MuseScore tab:**
    - each groove or phrase written once between repeat barlines, with its play count;
    - section labels with their bar counts, e.g. "Chorus 1 (2x4)";

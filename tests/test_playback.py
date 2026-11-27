@@ -17,17 +17,10 @@ def test_playback_transport_actions_are_forwarded_and_report_dispatch():
     run_with_mock(scenario)
 
 
-def test_playback_status_and_position_are_explicitly_unsupported():
+def test_playback_status_and_position_are_not_registered():
     async def scenario(client, mock):
-        status = await client.call_tool(
-            "get_playback_status", {}, raise_on_error=False
-        )
-        position = await client.call_tool(
-            "get_playback_position", {}, raise_on_error=False
-        )
-        assert status.is_error
-        assert position.is_error
-        assert "playback status" in str(status.content[0].text)
-        assert "playback position" in str(position.content[0].text)
+        tools = {tool.name for tool in await client.list_tools()}
+        assert "get_playback_status" not in tools
+        assert "get_playback_position" not in tools
 
     run_with_mock(scenario)

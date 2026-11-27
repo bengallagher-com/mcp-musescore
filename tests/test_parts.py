@@ -4,6 +4,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -135,7 +136,7 @@ def test_musescore_opens_the_copy(tmp_path, quartet):
     result = subprocess.run(
         [musescore, "-o", str(out), str(quartet.path)],
         timeout=300,
-        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        env={**os.environ, "QT_QPA_PLATFORM": "cocoa" if sys.platform == "darwin" else "offscreen"},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -237,7 +238,7 @@ def test_musescore_opens_a_detached_part(tmp_path):
     result = subprocess.run(
         [musescore, "-o", str(out), str(target)],
         timeout=300,
-        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        env={**os.environ, "QT_QPA_PLATFORM": "cocoa" if sys.platform == "darwin" else "offscreen"},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )

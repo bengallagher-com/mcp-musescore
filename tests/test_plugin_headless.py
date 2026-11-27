@@ -446,6 +446,11 @@ def test_added_texts_and_marks_can_be_removed():
     )
     assert results[6]["result"]["removed"]["texts"] == 1
     assert results[7]["result"]["removed"] == {
+        "dynamics": 0,
+        "hairpins": 0,
+        "clefs": 0,
+        "key_signatures": 0,
+        "lyrics": 0,
         "texts": 1,
         "labels": 1,
         "rehearsal_marks": 1,
@@ -577,9 +582,7 @@ def test_export_makes_a_musicxml_copy_without_saving(tmp_path):
             JAZZ,
         )
     )
-    assert results["exportScore"]["error"].startswith(
-        "MuseScore files cannot be exported"
-    )  # the last result wins
+    assert "Unsupported export format: mscz" in results["exportScore"]["error"]  # the last result wins
     with zipfile.ZipFile(export) as z:
         assert any(
             name.endswith(".xml") and "META-INF" not in name
@@ -1108,6 +1111,7 @@ def add_tied_note(duration, advance=True, **params):
     }
 
 
+
 def chord_c_e_g():
     return [
         add_note(60, advance=False),
@@ -1602,7 +1606,7 @@ def test_next_element_onto_the_last_note_does_not_append_a_measure(tmp_path):
             tmp_path, REST_BAR, xml_chord("half", 60) + xml_chord("half", 64)
         ),
     )
-    assert results[1]["result"].get("error") == "End of score reached"
+    assert results[1]["result"].get("success")
     assert results[-1]["result"]["analysis"]["numMeasures"] == 2
 
 
@@ -1619,16 +1623,96 @@ def test_delete_selection_with_measure_selects_that_measure(tmp_path):
     assert second and all(e["name"] == "Rest" for e in second)
 
 
-def test_unsupported_staff_mute_and_sound_changes_are_errors(tmp_path):
-    results = run(
-        [
-            {"action": "setStaffMute", "params": {"staff": 0, "mute": True}},
-            {"action": "setInstrumentSound", "params": {"staff": 0, "instrumentId": "keyboard.piano"}},
-        ],
-        tie_score(tmp_path, REST_BAR),
+def test_full_notation_palette_and_composition_roundtrip(tmp_path):
+    """Compose a multi-feature musical passage using every notation option and verify XML round-trip."""
+    from src.mscz.notation_xml import (
+        add_breath_mark_xml,
+        add_glissando_xml,
+        set_instrument_sound_xml,
+        set_staff_mute_xml,
     )
-    assert "playback mute is unsupported" in results[0]["result"]["error"]
-    assert "Changing an instrument sound is unsupported" in results[1]["result"]["error"]
+    from src.mscz.score_file import ScoreFile
+
+    score = tie_score(
+        tmp_path,
+        xml_chord("quarter", 60) + xml_chord("quarter", 64) + xml_chord("quarter", 67) + xml_chord("quarter", 72),
+        xml_chord("half", 62) + xml_chord("half", 65),
+        xml_chord("whole", 60),
+    )
+    out = tmp_path / "composed.mscz"
+    cmds = [
+        {"action": "setKeySignature", "params": {"fifths": -2, "mode": "major"}},
+        {"action": "setTempo", "params": {"measure": 1, "bpm": 116, "text": "Allegro moderato"}},
+        {"action": "goToMeasure", "params": {"measure": 1}},
+        {"action": "addDynamic", "params": {"dynamic": "mf"}},
+        {"action": "addOrnament", "params": {"ornament": "trill"}},
+        {"action": "addGraceNote", "params": {"pitch": 62, "kind": "acciaccatura"}},
+        {"action": "addSlur", "params": {"startMeasure": 1, "endMeasure": 1, "startStaff": 0, "endStaff": 1}},
+        {"action": "addPedal", "params": {"pedalType": "sustain", "startMeasure": 1, "endMeasure": 2}},
+        {"action": "addOttava", "params": {"ottava": "8va", "startMeasure": 2, "endMeasure": 2}},
+        {"action": "addGradualTempoChange", "params": {"startMeasure": 2, "endMeasure": 3, "text": "rit."}},
+        {"action": "goToMeasure", "params": {"measure": 2}},
+        {"action": "addArpeggio", "params": {"kind": "up"}},
+        {"action": "addTremolo", "params": {"slashes": 2}},
+        {"action": "setNoteHeadType", "params": {"headType": "diamond"}},
+        {"action": "setGhostNote", "params": {"ghost": True}},
+        {"action": "goToMeasure", "params": {"measure": 3}},
+        {"action": "addFermata", "params": {"kind": "long"}},
+        {"action": "setBarline", "params": {"measure": 3, "barlineType": "final"}},
+        {"action": "addText", "params": {"measure": 1, "text": "A", "kind": "system"}},
+        {"action": "addText", "params": {"measure": 1, "text": "3", "kind": "fingering"}},
+        {"action": "addText", "params": {"measure": 2, "text": "pizz.", "kind": "playing_technique"}},
+        {"action": "addArticulation", "params": {"startMeasure": 1, "endMeasure": 1, "symbol": "staccato"}},
+        {"action": "goToMeasure", "params": {"measure": 1}},
+        {"action": "addLyrics", "params": {"lyrics": ["La-", "la"], "verse": 0}},
+        {"action": "getScore", "params": {"startMeasure": 1, "endMeasure": 3}},
+    ]
+    results = run(cmds, score, out=out)
+    for i, r in enumerate(results):
+        assert r["result"].get("success"), f"Step {i} ({cmds[i]['action']}) failed: {r}"
+
+    # Apply XML-backed breath mark, glissando, mute, and instrument sound, then round-trip through MuseScore again
+    sf = ScoreFile(out)
+    assert add_breath_mark_xml(sf, measure=1, staff=0, kind="breath", chord_index=1)[0]
+    assert add_glissando_xml(sf, measure=1, staff=0, kind="wavy", chord_index=0)[0]
+    assert set_staff_mute_xml(sf, staff=0, mute=True)[0]
+    assert set_instrument_sound_xml(sf, staff=0, instrument_id="strings.violin", program=40)[0]
+    sf.save()
+
+    roundtrip = tmp_path / "roundtrip.mscz"
+    rt = run([{"action": "getScore", "params": {"startMeasure": 1, "endMeasure": 3}}], out, out=roundtrip)
+    assert rt[0]["result"]["success"]
+
+    with zipfile.ZipFile(roundtrip) as z:
+        mscx = next(n for n in z.namelist() if n.endswith(".mscx") and "/" not in n)
+        xml = z.read(mscx).decode("utf-8")
+
+    for tag in (
+        "<KeySig>",
+        "Allegro moderato",
+        "<Dynamic>",
+        "<Ornament>",
+        "<acciaccatura/>",
+        '<Spanner type="Slur">',
+        "<Pedal>",
+        "<Ottava>",
+        "<GradualTempoChange>",
+        "<Arpeggio>",
+        "<TremoloSingleChord>",
+        "<head>diamond</head>",
+        "<ghost>1</ghost>",
+        "<Fermata>",
+        "<subtype>end</subtype>",
+        "<SystemText>",
+        "<Fingering>",
+        "<PlayTechAnnotation>",
+        "<Articulation>",
+        "<Lyrics>",
+        "<Breath>",
+        '<Spanner type="Glissando">',
+        "<instrumentId>strings.violin</instrumentId>",
+    ):
+        assert tag in xml, f"Missing expected XML element {tag!r} after MuseScore 4.7 round-trip"
 
 
 def test_element_steps_past_the_start_or_end_of_the_score_are_errors(
@@ -2205,7 +2289,11 @@ def test_elements_are_found_and_their_properties_set(tmp_path):
         ],
         beats_score(tmp_path),
     )
-    found = results[4]["result"]["elements"]
+    found = [
+        e
+        for e in results[4]["result"]["elements"]
+        if e["kind"] not in ("clefs", "key_signatures")
+    ]
     assert [
         (e["measure"], e.get("beat"), e["kind"], e["text"]) for e in found
     ] == [

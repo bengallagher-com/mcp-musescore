@@ -47,7 +47,8 @@ def test_a_plugin_that_never_answers_times_out():
             with pytest.raises(ToolError, match="did not answer"):
                 await asyncio.wait_for(client.request("ping"), 5)
             await client.close()
-        assert received == [{"action": "ping", "params": {}}]
+        # The plugin never answered the subscription, so the ping was not sent.
+        assert [c["action"] for c in received] == ["subscribeEvents"]
 
     asyncio.run(scenario())
 
@@ -73,7 +74,7 @@ def test_concurrent_requests_each_get_their_own_reply():
             await client.close()
         assert slow == {"action": "slow"}
         assert fast == {"action": "fast"}
-        assert sorted(received) == ["fast", "slow"]
+        assert sorted(received) == ["fast", "slow", "subscribeEvents"]
 
     asyncio.run(scenario())
 
@@ -83,7 +84,11 @@ def test_a_command_lost_after_sending_is_not_sent_again():
 
     async def drops_after_receiving(ws):
         async for message in ws:
-            received.append(json.loads(message)["action"])
+            command = json.loads(message)
+            if command["action"] == "subscribeEvents":
+                await ws.send(reply(command, {"subscribed": True}))
+                continue
+            received.append(command["action"])
             await ws.close()
 
     async def scenario():
@@ -114,6 +119,9 @@ def test_a_restarted_plugin_is_reconnected_to():
     async def answers(ws):
         async for message in ws:
             command = json.loads(message)
+            if command["action"] == "subscribeEvents":
+                await ws.send(reply(command, {"subscribed": True}))
+                continue
             received.append(command["action"])
             await ws.send(reply(command, {"ok": True}))
 

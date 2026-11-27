@@ -70,16 +70,18 @@ def test_refuses_wrong_instrument_identity_without_mutating(tmp_path):
 
     with pytest.raises(ScoreFileError, match="not keyboard.piano"):
         set_instrument_transposition(score, 0, "keyboard.piano", 0, 0)
-    assert (
-        score.score.find("Part/Instrument/transposeDiatonic").text is None
-    )
+    diatonic = score.score.find("Part/Instrument/transposeDiatonic")
+    assert diatonic is not None and diatonic.text is None
 
 
 def test_existing_values_are_idempotent(tmp_path):
     path = score_file(tmp_path, [part("1", "brass.trumpet", transpose="-1")])
     score = ScoreFile(path)
     instrument = score.score.find("Part/Instrument")
-    instrument.find("transposeChromatic").text = "-2"
+    assert instrument is not None
+    chromatic = instrument.find("transposeChromatic")
+    assert chromatic is not None
+    chromatic.text = "-2"
 
     changed, report = set_instrument_transposition(
         score, 0, "brass.trumpet", -1, -2

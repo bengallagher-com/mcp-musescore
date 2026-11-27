@@ -37,21 +37,34 @@ def setup_time_tempo_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
 
     @mcp.tool(
         description=(
-            "Set the tempo with a tempo marking (in quarter-note beats per minute) "
+            "Set the tempo with a tempo marking (in beats per minute, or text-only like 'Allegro') "
             "at the current cursor position, or at the start of the given bar."
         ),
         tags={"time"},
     )
     async def set_tempo(
         bpm: Annotated[
-            float, "Tempo in quarter-note beats per minute (e.g. 120)"
-        ],
+            Optional[float], "Tempo in beats per minute (e.g. 120); omit for text-only tempo"
+        ] = None,
         measure: Annotated[
             Optional[Bar],
             f"Bar to place the tempo at, {BAR_HELP}. Defaults to the cursor position.",
         ] = None,
+        text: Annotated[
+            Optional[str], "Optional tempo expression text (e.g. 'Allegro', 'Swing')"
+        ] = None,
+        beat_unit: Annotated[
+            Optional[str],
+            "Beat unit for bpm: quarter (default), dotted_quarter, half, dotted_half, eighth, dotted_eighth",
+        ] = None,
     ):
-        params: dict = {"bpm": bpm}
+        params: dict = {}
+        if bpm is not None:
+            params["bpm"] = bpm
+        if text is not None:
+            params["text"] = text
+        if beat_unit is not None:
+            params["beatUnit"] = beat_unit
         if measure is None:
             return await client.request("setTempo", params)
         bars = await bar_numbers(client)

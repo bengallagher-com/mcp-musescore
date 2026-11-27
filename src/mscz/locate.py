@@ -213,6 +213,33 @@ def candidate_files(known: Iterable[Path] = ()) -> List[Path]:
     ]
 
 
+def find_files_with_score_id(
+    score_id: str, known: Iterable[Path] = ()
+) -> List[Path]:
+    """Find the files that carry a score ID, without saving anything.
+
+    Used to tell whether the open score is bound to a file yet (a new score is
+    not), and which. A part's file counts too, if the ID is in one of the parts
+    stored in it.
+
+    Args:
+        score_id (str): The open score's score ID.
+        known (Iterable[Path]): Paths the server already knows, searched with
+            MuseScore's open and recent files.
+
+    Returns:
+        paths (List[Path]): The existing score files with the ID, most recently
+            modified first; empty if there are none.
+    """
+    found = []
+    for path in candidate_files(known):
+        if read_score_id(path) == score_id or part_with_score_id(
+            path, score_id
+        ):
+            found.append(path)
+    return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
 def locate_open_score(
     score_id: str,
     staves: int,

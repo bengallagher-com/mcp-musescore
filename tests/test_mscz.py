@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -270,7 +271,7 @@ def test_musescore_reads_the_groups_back(tmp_path):
     score.save()
 
     out = tmp_path / "roundtrip.mscx"
-    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    env = {**os.environ, "QT_QPA_PLATFORM": "cocoa" if sys.platform == "darwin" else "offscreen"}
     musescore = find_musescore()
     assert musescore is not None
     subprocess.run(

@@ -36,9 +36,14 @@ HARNESS_NAME = "mcp-harness.qml"
 EXTENSION_URI = f"musescore://extensions/v1/{HARNESS_NAME}"
 
 # Actions that MuseScore registers only with its GUI: the converter mode the harness runs in does not load the
-# project and instruments modules, so MuseScore refuses these names here although they exist (both are registered
-# in 4.7.0's src/project and src/instrumentsscene).
-GUI_ONLY_ACTIONS = {"file-save", "instruments"}
+# project, instruments, and playback modules, so MuseScore refuses these names here although they exist.
+GUI_ONLY_ACTIONS = {
+    "file-save",
+    "instruments",
+    "action://playback/play",
+    "action://playback/stop",
+    "action://playback/rewind-start",
+}
 # MuseScore's log lines for an action cmd() asked for but that did nothing: an unknown name, or a known action that
 # MuseScore would not run at that moment (e.g. one that needs a selection when it sees none)
 REFUSED_ACTION_LINES = (
@@ -50,9 +55,10 @@ REFUSED_ACTION_LINES = (
 def find_musescore() -> Optional[str]:
     """Find the MuseScore executable.
 
-    Looks at $MUSESCORE_BIN, then an AppImage in ~/.local/bin, then mscore (and
-    similar names) on the PATH. MUSESCORE_BIN=none means no MuseScore, even when
-    one is installed, so the tests that need it skip themselves.
+    Looks at $MUSESCORE_BIN, then macOS app bundles, then an AppImage in
+    ~/.local/bin, then mscore (and similar names) on the PATH.
+    MUSESCORE_BIN=none means no MuseScore, even when one is installed, so the
+    tests that need it skip themselves.
 
     Returns:
         binary (Optional[str]): The path of the first executable found, or None.
@@ -60,13 +66,16 @@ def find_musescore() -> Optional[str]:
     if os.environ.get("MUSESCORE_BIN") == "none":
         return None
     candidates = [os.environ.get("MUSESCORE_BIN", "")]
-    candidates += sorted(
-        glob.glob(os.path.expanduser("~/.local/bin/MuseScore*.AppImage"))
-    )
     candidates += [
         shutil.which(n) or ""
         for n in ("mscore4portable", "mscore4", "mscore", "musescore")
     ]
+    candidates += sorted(
+        glob.glob(os.path.expanduser("~/.local/bin/MuseScore*.AppImage"))
+    )
+    if sys.platform == "darwin":
+        for base in ("/Applications", os.path.expanduser("~/Applications")):
+            candidates.append(f"{base}/MuseScore 4.app/Contents/MacOS/mscore")
     return next((c for c in candidates if c and os.access(c, os.X_OK)), None)
 
 
@@ -112,9 +121,13 @@ def build_harness(
     }}
 }}
 """
-    head = code[:on_run].replace(
-        'menuPath: "Plugins.MuseScore API Server"',
-        'menuPath: "Plugins.MCP Harness"',
+    head = (
+        code[:on_run]
+        .replace(
+            'menuPath: "Plugins.MuseScore API Server"',
+            'menuPath: "Plugins.MCP Harness"',
+        )
+        .replace('    pluginType: "dialog"\n', "")
     )
     return (
         head.replace('title: "MuseScore API Server"', 'title: "MCP Harness"')
@@ -192,6 +205,11 @@ def _musescore(
         "XDG_DATA_HOME": str(home / ".local" / "share"),
         "QT_QPA_PLATFORM": "offscreen",
     }
+    if sys.platform == "darwin":
+        # The official macOS bundle ships Cocoa only. Qt resolves the user
+        # profile through Foundation, which does not use HOME on macOS.
+        env["QT_QPA_PLATFORM"] = "cocoa"
+        env["CFFIXED_USER_HOME"] = str(home)
     return subprocess.run(
         [binary, *args],
         env=env,
@@ -246,14 +264,12 @@ def run(
         tmp = Path(tmp)
         home = tmp / "home"
         plugins = home / "Documents" / "MuseScore4" / "Plugins"
-        extensions = (
-            home
-            / ".local"
-            / "share"
-            / "MuseScore"
-            / "MuseScore4"
-            / "extensions"
+        data_home = (
+            home / "Library" / "Application Support"
+            if sys.platform == "darwin"
+            else home / ".local" / "share"
         )
+        extensions = data_home / "MuseScore" / "MuseScore4" / "extensions"
         plugins.mkdir(parents=True)
         extensions.mkdir(parents=True)
         (plugins / HARNESS_NAME).write_text(

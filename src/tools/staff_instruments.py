@@ -30,31 +30,6 @@ def setup_staff_instruments_tools(
         )
 
     @mcp.tool(
-        description="Mute or unmute a staff.",
-        tags={"staff"},
-    )
-    async def set_staff_mute(
-        staff: Annotated[int, "Staff number (0-based)"],
-        mute: Annotated[bool, "True to mute, False to unmute"],
-    ):
-        return await client.request(
-            "setStaffMute", {"staff": staff, "mute": mute}
-        )
-
-    @mcp.tool(
-        description="Change the sound of an instrument on a staff.",
-        tags={"staff"},
-    )
-    async def set_instrument_sound(
-        staff: Annotated[int, "Staff number (0-based)"],
-        instrument_id: Annotated[str, "ID of the new instrument sound"],
-    ):
-        return await client.request(
-            "setInstrumentSound",
-            {"staff": staff, "instrumentId": instrument_id},
-        )
-
-    @mcp.tool(
         description="Read the metadata MuseScore exposes for one staff, including part name, short name, instrument ID, drum status, and visibility.",
         tags={"staff", "metadata"},
     )

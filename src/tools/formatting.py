@@ -490,7 +490,16 @@ def setup_formatting_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
             Literal["above", "below"], "Above or below the staff"
         ] = "above",
         kind: Annotated[
-            Literal["staff", "expression"], "Staff text, or expression text"
+            Literal[
+                "staff",
+                "expression",
+                "system",
+                "fingering",
+                "sticking",
+                "playing_technique",
+                "figured_bass",
+            ],
+            "Text element kind: staff, expression, system, fingering, sticking, playing_technique, or figured_bass",
         ] = "staff",
     ):
         bars = await bar_numbers(client)
@@ -716,14 +725,19 @@ def setup_formatting_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
         kinds: Annotated[
             List[
                 Literal[
-                    "dynamics", "hairpins", "clefs", "key_signatures", "lyrics", "texts",
+                    "dynamics",
+                    "hairpins",
+                    "clefs",
+                    "key_signatures",
+                    "lyrics",
+                    "texts",
                     "labels",
                     "rehearsal_marks",
                     "tempo",
                     "voltas",
                     "markers",
                     "jumps",
-                    "chord_symbols", "dynamics", "hairpins", "clefs", "key_signatures", "lyrics",
+                    "chord_symbols",
                     "breaks",
                 ]
             ],
@@ -761,10 +775,10 @@ def setup_formatting_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
 
     @mcp.tool(
         description=(
-            "Add an articulation to the chords that contain the chosen drums in a range of bars (and beats): "
-            "'half_open' (half-open hi-hat), 'open', 'closed' (hi-hat), 'accent', 'marcato', 'staccato', 'tenuto'. "
-            "E.g. drums=['hi-hat'], symbol='half_open' marks the hi-hats of bars 72-85 as half-open. Chords that "
-            "already have it are left alone. Remove with remove_articulations."
+            "Add an articulation to the chords that contain the chosen drums or pitches in a range of bars (and beats): "
+            "'half_open', 'open', 'closed', 'accent', 'marcato', 'staccato', 'staccatissimo', 'tenuto', "
+            "'portato', 'sforzato', 'up_bow', 'down_bow', 'snap_pizzicato', or 'harmonic'. "
+            "Chords that already have it are left alone. Remove with remove_articulations."
         ),
         tags={"notation"},
     )
@@ -781,7 +795,14 @@ def setup_formatting_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
                 "accent",
                 "marcato",
                 "staccato",
+                "staccatissimo",
                 "tenuto",
+                "portato",
+                "sforzato",
+                "up_bow",
+                "down_bow",
+                "snap_pizzicato",
+                "harmonic",
             ],
             "Articulation to add",
         ] = "half_open",

@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 
 import pytest
 
@@ -212,7 +213,7 @@ def musescore_roundtrip(tmp_path, path):
     assert musescore is not None
     subprocess.run(
         [musescore, "-o", str(out), str(path)],
-        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        env={**os.environ, "QT_QPA_PLATFORM": "cocoa" if sys.platform == "darwin" else "offscreen"},
         timeout=300,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -315,7 +316,7 @@ def test_musescore_reads_the_roll_back(tmp_path):
     assert musescore is not None
     subprocess.run(
         [musescore, "-o", str(out), str(path)],
-        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        env={**os.environ, "QT_QPA_PLATFORM": "cocoa" if sys.platform == "darwin" else "offscreen"},
         timeout=300,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

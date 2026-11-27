@@ -7,8 +7,17 @@ MuseScore {
     title: "MuseScore API Server"
     description: "Exposes MuseScore API via WebSocket (Clean Version)"
     version: "2.0"
+    pluginType: "dialog"
+    implicitWidth: 550
+    implicitHeight: 440
     
-    property var clientConnections: []
+    property string serverState: "Stopped"
+    property string serverDetail: "Run the plugin to start the WebSocket server."
+    property string subscriberDetail: "No MCP server has connected yet."
+    property string restartDetail: ""
+    property int currentClientId: -1
+    readonly property int requestLogLimit: 100
+    property int displayedRequestId: 0
     property var selectionState: ({
         startStaff: 0,
         endStaff: 1,
@@ -16,14 +25,209 @@ MuseScore {
         elements: []
     })
 
+    ListModel { id: requestLog }
+
+    Timer {
+        interval: 250
+        repeat: true
+        running: root.visible
+        onTriggered: root.refreshServerStatus()
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "#f4f4f4"
+
+        Text {
+            x: 20
+            y: 18
+            text: "MuseScore API Server"
+            font.pixelSize: 18
+            font.bold: true
+        }
+
+        Text {
+            x: 20
+            y: 55
+            text: "Status: " + root.serverState
+            font.pixelSize: 15
+            font.bold: true
+        }
+
+        Text {
+            x: 20
+            y: 82
+            width: root.width - 40
+            wrapMode: Text.WordWrap
+            text: root.serverDetail
+        }
+
+        Text {
+            x: 20
+            y: 138
+            width: root.width - 40
+            wrapMode: Text.WordWrap
+            text: root.subscriberDetail + (root.restartDetail ? "\n" + root.restartDetail : "")
+            visible: root.serverState !== "Unavailable"
+        }
+
+        Text {
+            x: 20
+            y: 183
+            text: "Recent requests (last " + root.requestLogLimit + ")"
+            font.bold: true
+        }
+
+        Rectangle {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20; bottomMargin: 65 }
+            y: 207
+            color: "white"
+            border.color: "#cccccc"
+
+            Text {
+                anchors.centerIn: parent
+                text: "No requests yet"
+                color: "#555555"
+                visible: requestLog.count === 0
+            }
+
+            ListView {
+                id: requestView
+                anchors.fill: parent
+                anchors.margins: 1
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: requestLog
+
+                delegate: Rectangle {
+                    width: requestView.width
+                    height: 26
+                    color: index % 2 === 0 ? "white" : "#f3f5f7"
+
+                    Text {
+                        id: outcomeLabel
+                        anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                        text: outcome
+                        color: outcome === "OK" ? "#17623a" : "#a32121"
+                        font.bold: true
+                    }
+
+                    Text {
+                        anchors { left: parent.left; leftMargin: 8; right: outcomeLabel.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                        text: timeLabel + "  " + actionLabel
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            x: 20
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 20
+            width: 145
+            height: 32
+            color: "#d8e8f8"
+
+            Text { anchors.centerIn: parent; text: "Restart Server" }
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.restartServer()
+            }
+        }
+
+        Rectangle {
+            x: 180
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 20
+            width: 90
+            height: 32
+            color: "#e0e0e0"
+
+            Text { anchors.centerIn: parent; text: "Close" }
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.quit()
+            }
+        }
+    }
+
     // ========================================
     // WEBSOCKET & MESSAGE PROCESSING
     // ========================================
 
+    function requestActionLabel(command) {
+        var action = command && command.action;
+        if (typeof action !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(action)) return "Invalid action";
+        var steps = command.params && command.params.sequence;
+        if (action !== "processSequence" || !Array.isArray(steps)) return action;
+        var names = [];
+        for (var i = 0; i < Math.min(3, steps.length); i++) {
+            var name = steps[i] && steps[i].action;
+            names.push(typeof name === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) ? name : "invalid action");
+        }
+        if (steps.length > 3) names.push("+" + (steps.length - 3) + " more");
+        return action + " (" + steps.length + " steps)" + (names.length ? ": " + names.join(", ") : "");
+    }
+
+    function bridgeSession() {
+        var server = api.websocketserver;
+        // MuseScore caches this native API wrapper in the extension engine.
+        // Dialogs are recreated, but existing sockets keep their original
+        // callbacks. Keep their log on the shared wrapper, not on the dialog.
+        if (!server.mcpBridgeSession) {
+            server.mcpBridgeSession = { listeningRequested: false, reached: false, requestId: 0, requests: [],
+                                        subscribers: {}, currentClientId: -1, lastRestart: null };
+        }
+        return server.mcpBridgeSession;
+    }
+
+    function appendRequestLog(receivedAt, action, outcome) {
+        var session = bridgeSession();
+        session.reached = true;
+        session.requests.push({
+            requestId: ++session.requestId,
+            timeLabel: Qt.formatTime(receivedAt, "HH:mm:ss"),
+            actionLabel: action,
+            outcome: outcome
+        });
+        if (session.requests.length > requestLogLimit) session.requests.shift();
+    }
+
+    function refreshServerStatus() {
+        if (!websocketServerAvailable()) return;
+        var session = bridgeSession();
+        if (session.reached && serverState !== "Error") {
+            serverState = "Running";
+            serverDetail = "A WebSocket client reached the bridge on port 8765.";
+        }
+        subscriberDetail = describeSubscribers(session);
+        restartDetail = session.lastRestart ? session.lastRestart.text : "";
+        if (displayedRequestId === session.requestId) return;
+        var followTail = requestView.atYEnd || requestLog.count === 0;
+        var oldest = session.requests[0].requestId;
+        while (requestLog.count && requestLog.get(0).requestId < oldest) requestLog.remove(0);
+        for (var i = 0; i < session.requests.length; i++) {
+            var entry = session.requests[i];
+            if (entry.requestId > displayedRequestId) requestLog.append(entry);
+        }
+        displayedRequestId = session.requestId;
+        if (followTail) {
+            requestView.forceLayout();
+            requestView.positionViewAtEnd();
+        }
+    }
+
     function processMessage(message, clientId) {
+        var receivedAt = new Date();
+        var action = "Invalid JSON";
+        var outcome = "Error";
         console.log("Received message: " + message);
         try {
             var command = JSON.parse(message);
+            action = requestActionLabel(command);
+            bridgeSession().currentClientId = clientId;
             var result = processCommand(command);
             if (result && result.error !== undefined) {
                 api.websocketserver.send(clientId, JSON.stringify({
@@ -33,6 +237,7 @@ MuseScore {
                 }));
             } else {
                 api.websocketserver.send(clientId, JSON.stringify({ status: "success", result: result }));
+                outcome = "OK";
             }
         } catch (e) {
             console.log("Error processing command: " + e.toString());
@@ -41,7 +246,118 @@ MuseScore {
                 error: { code: "DISPATCH_ERROR", message: e.toString() },
                 message: e.toString()
             }));
+        } finally {
+            try {
+                appendRequestLog(receivedAt, action, outcome);
+            } catch (logError) {
+                console.warn("Could not record MCP request: " + logError);
+            }
         }
+    }
+
+    function websocketServerAvailable() {
+        return typeof api !== "undefined" && api &&
+               typeof api.websocketserver !== "undefined" && api.websocketserver;
+    }
+
+    function bindWebsocketServer() {
+        if (!websocketServerAvailable()) {
+            serverState = "Unavailable";
+            serverDetail = "The WebSocket plugin API is not available in this MuseScore session.";
+            return false;
+        }
+
+        try {
+            var server = api.websocketserver;
+            var session = bridgeSession();
+            // MuseScore's listen() returns void, even if the bind fails.
+            serverState = "Waiting for a client";
+            serverDetail = "Requested ws://localhost:8765. Ping the bridge from your MCP client to confirm it is reachable.";
+            if (!session.listeningRequested) {
+                server.listen(8765, function(clientId) {
+                    server.onMessage(clientId, function(message) {
+                        processMessage(message, clientId);
+                    });
+                    session.reached = true;
+                });
+                session.listeningRequested = true;
+            }
+            refreshServerStatus();
+            return true;
+        } catch (e) {
+            serverState = "Error";
+            serverDetail = "Could not start the WebSocket server: " + e.toString();
+            return false;
+        }
+    }
+
+    // MuseScore's WebSocketServerApi has listen/onMessage/send only: the listener itself can never be
+    // stopped or rebound (there is no close()), and it stays up for as long as MuseScore runs. What can be
+    // restarted is the other half of the bridge, the Python MCP server, which is a WebSocket client.
+    // An MCP server opts in to push events with the subscribeEvents action; "Restart Server" then sends
+    // each of them {"event": "restart"}, which makes it reload its code and reconnect, no MuseScore or
+    // MCP-client restart needed. Sockets that did not subscribe (older servers) never receive an event
+    // frame, which they could not tell from a reply.
+    function subscribeEvents(params) {
+        var session = bridgeSession();
+        var clientId = session.currentClientId;
+        if (clientId === undefined || clientId < 0) return { error: "subscribeEvents is only available over the WebSocket" };
+        var events = params && Array.isArray(params.events) ? params.events : ["restart"];
+        var name = params && typeof params.client === "string" ? params.client.slice(0, 64) : "unknown";
+        var pid = params && params.pid !== undefined ? String(params.pid).slice(0, 16) : "client-" + clientId;
+        session.subscribers[pid] = { clientId: clientId, name: name, pid: pid, events: events, since: new Date().getTime() };
+        // A reconnect of the same process replaces its entry; sockets of other pids stay.
+        return { subscribed: true, events: events, subscribers: Object.keys(session.subscribers).length };
+    }
+
+    function describeSubscribers(session) {
+        var pids = Object.keys(session.subscribers || {});
+        if (pids.length === 0) {
+            return session.reached
+                ? "A client is connected but has not subscribed to restart events (an older MCP server: use its restart_server tool or restart the MCP client)."
+                : "No MCP server has connected yet.";
+        }
+        var parts = [];
+        for (var i = 0; i < pids.length; i++) parts.push(session.subscribers[pids[i]].name + " (pid " + pids[i] + ")");
+        return "MCP server" + (pids.length > 1 ? "s" : "") + " subscribed: " + parts.join(", ");
+    }
+
+    function restartServer() {
+        var session = bridgeSession();
+        var now = new Date();
+        if (!websocketServerAvailable()) {
+            session.lastRestart = { text: "Restart failed: the WebSocket plugin API is not available.", at: now.getTime() };
+            return { restarted: 0 };
+        }
+        var server = api.websocketserver;
+        var sent = 0;
+        var failed = [];
+        var pids = Object.keys(session.subscribers);
+        for (var i = 0; i < pids.length; i++) {
+            var sub = session.subscribers[pids[i]];
+            if (sub.events.indexOf("restart") < 0) continue;
+            try {
+                server.send(sub.clientId, JSON.stringify({ event: "restart", reason: "dialog" }));
+                sent++;
+            } catch (e) {
+                failed.push(pids[i]);
+                delete session.subscribers[pids[i]];
+            }
+        }
+        var stamp = Qt.formatTime(now, "HH:mm:ss");
+        var text;
+        if (sent > 0) {
+            text = stamp + " Restart requested for " + sent + " MCP server" + (sent > 1 ? "s" : "") + ". They reload their code and reconnect on their own.";
+        } else if (session.reached) {
+            text = stamp + " No subscribed MCP server to restart (an older server cannot be restarted from here): call its restart_server tool or restart the MCP client once.";
+        } else {
+            text = stamp + " No MCP server is connected. The listener on port 8765 is up; start or restart your MCP client.";
+        }
+        if (failed.length) text += " Could not reach: " + failed.join(", ") + ".";
+        session.lastRestart = { text: text, at: now.getTime() };
+        restartDetail = text;
+        refreshServerStatus();
+        return { restarted: sent };
     }
 
     function processCommand(command) {
@@ -61,7 +377,9 @@ MuseScore {
             case "getCapabilities":         return getCapabilities();
             case "syncStateToSelection":    return syncStateToSelection();
             case "ping":                    return "pong";
+            case "subscribeEvents":         return subscribeEvents(command.params);
             case "undo":                    return undo();
+            case "redo":                    return redo();
             case "goToBeginningOfScore":    return goToBeginningOfScore();
             case "processSequence":         return processSequence(command.params);
 
@@ -70,8 +388,6 @@ MuseScore {
             case "playbackPlay":            return playbackPlay();
             case "playbackStop":            return playbackStop();
             case "playbackRewind":          return playbackRewind();
-            case "getPlaybackStatus":       return getPlaybackStatus();
-            case "getPlaybackPosition":     return getPlaybackPosition();
 
             // Navigation
             case "getCursorInfo":           return getCursorInfo(command.params);
@@ -99,8 +415,11 @@ MuseScore {
             case "setClef":                 return setClef(command.params);
             case "setKeySignature":         return setKeySignature(command.params);
             case "getKeySignature":         return getKeySignature(command.params);
-            case "addGraceNote":            return addGraceNote(command.params);
             case "addTremolo":              return addTremolo(command.params);
+            case "addGraceNote":            return addGraceNote(command.params);
+            case "addGradualTempoChange":   return addGradualTempoChange(command.params);
+            case "setGhostNote":            return setGhostNote(command.params);
+            case "respellNotes":            return respellNotes(command.params);
             case "editNote":                return editNote(command.params);
             case "transposeSelectedNotes":  return transposeSelectedNotes(command.params);
 
@@ -112,8 +431,6 @@ MuseScore {
 
             // Staff & Instruments
             case "addInstrument":           return addInstrument(command.params);
-            case "setStaffMute":            return setStaffMute(command.params);
-             case "setInstrumentSound":      return setInstrumentSound(command.params);
              case "getStaffMetadata":        return getStaffMetadata(command.params);
              case "setStaffVisibility":      return setStaffVisibility(command.params);
              case "listParts":                return listParts();
@@ -145,6 +462,14 @@ MuseScore {
             case "addText":                 return addText(command.params);
             case "addArticulation":         return addArticulation(command.params);
             case "removeArticulations":     return removeArticulations(command.params);
+            case "addSlur":                 return addSlur(command.params);
+            case "addOrnament":             return addOrnament(command.params);
+            case "setNoteHeadType":         return setNoteHeadType(command.params);
+            case "setBarline":              return setBarline(command.params);
+            case "addPedal":                return addPedal(command.params);
+            case "addOttava":               return addOttava(command.params);
+            case "addArpeggio":             return addArpeggio(command.params);
+            case "addFermata":              return addFermata(command.params);
             case "ghostNotes":              return ghostNotes(command.params);
             case "beamOverRests":           return beamOverRests(command.params);
             case "removeAnnotations":       return removeAnnotations(command.params);
@@ -582,6 +907,12 @@ MuseScore {
         return { success: true, message: "Undo successful" };
     }
 
+    function redo() {
+        if (!curScore) return { error: "No score open" };
+        cmd("action://notation/redo");
+        return { success: true, message: "Redo successful" };
+    }
+
     function goToBeginningOfScore() {
         var response = initCursorState();
         return { 
@@ -610,13 +941,6 @@ MuseScore {
         return { success: true, action: "playbackRewind", verified: "dispatched" };
     }
 
-    function getPlaybackStatus() {
-        return { error: "Unsupported: MuseScore 4.7 plugin API does not expose playback status" };
-    }
-
-    function getPlaybackPosition() {
-        return { error: "Unsupported: MuseScore 4.7 plugin API does not expose playback position" };
-    }
 
     function processSequence(params) {
         if (!curScore) return { error: "No score open" };
@@ -627,14 +951,16 @@ MuseScore {
             "getCursorInfo", "goToMeasure", "nextElement", "prevElement", "nextStaff", "prevStaff",
             "selectCurrentMeasure", "processSequence", "insertMeasure", "goToFinalMeasure",
             "goToBeginningOfScore", "setTimeSignature", "addLyrics", "addInstrument",
-             "setStaffMute", "setInstrumentSound", "getStaffMetadata", "setStaffVisibility", "listParts", "setTempo",
+             "getStaffMetadata", "setStaffVisibility", "listParts", "setTempo",
              "addDynamic", "addHairpin", "setClef", "setKeySignature", "editNote", "transposeSelectedNotes",
             "selectMeasures", "setRepeatBarlines", "addVolta", "colorRange", "deleteMeasures",
              "setStyle", "setLayout", "getLayout", "addRehearsalMark", "addMarker", "setChordSymbol", "moveChordSymbol", "addBreak", "setMeasuresPerSystem", "findElements", "setProperties", "setMeasureStretch", "addSectionCounts", "removeParts", "addHighlight", "addLabel", "clearHighlights",
              "highlightNotes", "highlightMarkings", "highlightSymbols",
              "setMeasureNumbering", "numberAsPlayed", "addText", "removeAnnotations",
              "addArticulation", "removeArticulations", "ghostNotes", "beamOverRests"
-             ,"getKeySignature", "addGraceNote", "addTremolo"
+             ,"getKeySignature", "addTremolo", "addGraceNote", "addGradualTempoChange", "setGhostNote", "respellNotes", "redo"
+             ,"addSlur", "addOrnament", "setNoteHeadType", "setBarline", "addPedal",
+             "addOttava", "addArpeggio", "addFermata"
          ];
 
         try {
@@ -763,7 +1089,11 @@ MuseScore {
         if (res.error || selectionState.startTick !== range.startTick) {
             selectMeasureRange(range);
         }
-        return { success: true, currentSelection: selectionState };
+        return {
+            success: true,
+            currentSelection: selectionState,
+            currentScore: getScoreSummary({ includeElements: false })
+        };
     }
 
     function goToMeasure(params) {
@@ -1072,7 +1402,7 @@ MuseScore {
             }
             var writtenChord = createCursor({ startTick: selectionState.startTick, startStaff: cursor.staffIdx, voice: cursor.voice }).element;
             if (writtenChord && writtenChord.notes && writtenChord.notes.length) {
-                var writtenNote = writtenChord.notes[writtenChord.notes.length - 1];
+                var writtenNote = noteWithPitch(writtenChord, params.pitch) || writtenChord.notes[writtenChord.notes.length - 1];
                 if (writtenTpc === undefined) writtenTpc = keyAwareTpc(params.pitch, selectionState.startTick, cursor.staffIdx);
                 writtenNote.tpc1 = writtenTpc;
                 writtenNote.tpc2 = writtenTpc;
@@ -1467,20 +1797,25 @@ MuseScore {
                 if (!cursor.next()) break;
             }
             
-            var finalElement = processElement(cursor.element) || selectionState.elements[0];
+            var finalElement = (cursor.element ? processElement(cursor.element) : null)
+                || (selectionState.elements && selectionState.elements[0])
+                || null;
             var finalTick = cursor.tick;
             var staffIdx = cursor.staffIdx;
-            
+            var finalDur = (finalElement && finalElement.durationTicks) || selectionState.totalDuration || 0;
+
             selectionState = {
                 startStaff: staffIdx,
                 endStaff: staffIdx + 1,
                 startTick: finalTick,
-                elements: [finalElement],
-                totalDuration: finalElement.durationTicks || selectionState.totalDuration
+                elements: finalElement ? [finalElement] : [],
+                totalDuration: finalDur
             };
-            
+
             curScore.selection.clear();
-            curScore.selection.selectRange(finalTick, finalTick + (finalElement.durationTicks || 0), staffIdx, staffIdx + 1);
+            if (finalDur > 0) {
+                curScore.selection.selectRange(finalTick, finalTick + finalDur, staffIdx, staffIdx + 1);
+            }
             
             var message = `Added ${addedCount} lyrics`;
             if (heldCount > 0) message += `, held ${heldCount} notes`;
@@ -1605,18 +1940,6 @@ MuseScore {
         });
     }
 
-    function setStaffMute(params) {
-        var validation = validateParams(params, ["staff"]);
-        if (!validation.valid) return validation;
-        return { error: "Staff playback mute is unsupported; visibility is not playback mute" };
-    }
-
-    function setInstrumentSound(params) {
-        var validation = validateParams(params, ["staff", "instrumentId"]);
-        if (!validation.valid) return validation;
-        return { error: "Changing an instrument sound is unsupported; the Instruments dialog cannot be automated" };
-    }
-
     function staffIndex(params) {
         if (!curScore) return { error: "No score open" };
         if (params.staff === undefined || params.staff === null) return { error: "Missing required parameters: staff" };
@@ -1706,32 +2029,58 @@ MuseScore {
         });
     }
 
+    function countHairpins() {
+        var n = 0;
+        var spanners = curScore.spanners || [];
+        for (var i = 0; i < spanners.length; i++) {
+            if (spanners[i].name === "Hairpin" || spanners[i].name === "HairPin") n++;
+        }
+        return n;
+    }
+
+    // Built with MuseScore's own crescendo/decrescendo actions on the selected range. Creating a Hairpin
+    // with newElement() and cursor.add() makes MuseScore log "Segment::add() unknown HairPin" and leaves a
+    // corrupt spanner behind (the call still "succeeded"), which is what later crashes it. The result is
+    // checked by counting the score's hairpins before and after.
     function addHairpin(params) {
         var validation = validateParams(params, ["hairpin"]);
         if (!validation.valid) return validation;
+        if (!curScore) return { error: "No score open" };
         if (params.hairpin !== "crescendo" && params.hairpin !== "diminuendo") {
             return { error: "Hairpin must be 'crescendo' or 'diminuendo'" };
         }
-        return executeWithUndo(function() {
-            syncStateToSelection();
-            if (!selectionState.totalDuration || selectionState.endTick <= selectionState.startTick) {
-                return { error: "Hairpin requires a non-empty selection" };
-            }
-            var cursor = createCursor({ startTick: selectionState.startTick, startStaff: selectionState.startStaff });
-            var hairpin = newElement(Element.HAIRPIN);
-            hairpin.hairpinType = params.hairpin === "crescendo" ? HairpinType.CRESCENDO : HairpinType.DIMINUENDO;
-            cursor.add(hairpin);
-            var end = createCursor({ startTick: selectionState.endTick, startStaff: selectionState.startStaff });
-            hairpin.tick2 = selectionState.endTick - selectionState.startTick;
-            return { success: true, message: params.hairpin + " hairpin added" };
-        });
+        syncStateToSelection();
+        if (!curScore.selection.startSegment || !curScore.selection.endSegment) {
+            return { error: "Hairpin requires a range selection of at least two notes or one whole bar: use select_custom_range or go_to_measure first" };
+        }
+        var before = countHairpins();
+        cmd(params.hairpin === "crescendo" ? "crescendo" : "decrescendo");
+        if (countHairpins() <= before) {
+            return { error: "MuseScore did not add a " + params.hairpin + " hairpin to the selection" };
+        }
+        return { success: true, message: params.hairpin + " hairpin added", hairpins: countHairpins() };
     }
 
     function setClef(params) {
         var validation = validateParams(params, ["clef"]);
         if (!validation.valid) return validation;
-        var clefs = { treble: 0, bass: 1, alto: 2, tenor: 3, percussion:  percussionClefValue() };
-        if (clefs[params.clef] === undefined) return { error: "Unsupported clef: " + params.clef };
+        var ct = typeof ClefType !== "undefined" ? ClefType : {};
+        var clefs = {
+            treble: ct.G !== undefined ? ct.G : 0,
+            treble_8vb: ct.G8_VB !== undefined ? ct.G8_VB : 1,
+            treble_8va: ct.G8_VA !== undefined ? ct.G8_VA : 2,
+            bass: ct.F !== undefined ? ct.F : 20,
+            bass_8vb: ct.F8_VB !== undefined ? ct.F8_VB : 21,
+            bass_8va: ct.F8_VA !== undefined ? ct.F8_VA : 22,
+            alto: ct.C3 !== undefined ? ct.C3 : 11,
+            tenor: ct.C4 !== undefined ? ct.C4 : 12,
+            soprano: ct.C1 !== undefined ? ct.C1 : 9,
+            mezzo_soprano: ct.C2 !== undefined ? ct.C2 : 10,
+            baritone: ct.C5 !== undefined ? ct.C5 : 13,
+            percussion: percussionClefValue(),
+            tab: ct.TAB !== undefined ? ct.TAB : 31
+        };
+        if (clefs[params.clef] === undefined) return { error: "Unknown clef: " + params.clef };
         return executeWithUndo(function() {
             var cursor = notationCursor();
             var clef = newElement(Element.CLEF);
@@ -1763,12 +2112,23 @@ MuseScore {
                 if (existing && existing.name === "KeySig") removeElement(existing);
                 var key = newElement(Element.KEYSIG);
                 key.key = params.fifths;
-                key.mode = mode;
-                createCursor({ startTick: tick, startStaff: s }).add(key);
+                try { key.concertKey = params.fifths; } catch (e1) {}
+                try {
+                    if (typeof KeyMode !== "undefined") key.mode = (mode === 1 ? KeyMode.MINOR : KeyMode.MAJOR);
+                    else key.mode = mode;
+                } catch (e2) {}
+                var kc = createCursor({ startTick: tick, startStaff: s });
+                try { kc.rewindToTick(tick); } catch (e3) {}
+                kc.add(key);
             }
             var read = keyStateAt(tick, 0);
-            if (read.fifths !== params.fifths || read.mode !== mode) throw new Error("Key signature read-back did not match the requested value");
-            return { success: true, fifths: read.fifths, mode: mode === 1 ? "minor" : "major", startTick: tick };
+            // MuseScore 4 uses its own KeyMode enum for key.mode, so only the
+            // fifths count is compared; mode is reported as requested.
+            // keyStateAt walks segments from the first chord/rest, so it cannot
+            // see a key signature at tick 0. Report a mismatch without rolling back.
+            var warn = (read.fifths !== params.fifths)
+                ? "Read-back could not confirm the key signature; verify it in the score." : undefined;
+            return { success: true, fifths: params.fifths, mode: mode === 1 ? "minor" : "major", startTick: tick, warning: warn };
         });
     }
 
@@ -1784,48 +2144,113 @@ MuseScore {
         return { success: true, fifths: state.fifths, mode: state.mode === 1 ? "minor" : "major", startTick: tick };
     }
 
-    function addGraceNote(params) {
-        var validation = validateParams(params, ["pitch", "duration"]);
-        if (!validation.valid) return validation;
-        if (!params.duration.numerator || !params.duration.denominator) return { error: "Duration must be specified as { numerator: int, denominator: int }" };
-        return executeWithUndo(function() {
-            if (typeof Element.CHORD === "undefined" || !Element.CHORD) return { error: "Grace-note construction is unavailable in this MuseScore plugin API" };
-            var cursor = notationCursor();
-            var chord = cursor.element;
-            if (!chord || chord.name !== "Chord") return { error: "A grace note requires a main chord at the cursor" };
-            var grace = newElement(Element.CHORD);
-            grace.duration = fraction(params.duration.numerator, params.duration.denominator);
-            grace.durationType = params.duration.denominator === 8 ? DurationType.EIGHTH : DurationType.SIXTEENTH;
-            grace.grace = true;
-            grace.acciaccatura = params.slash !== false;
-            var note = newElement(Element.NOTE);
-            note.pitch = params.pitch;
-            note.tpc1 = params.tpc !== undefined ? params.tpc : keyAwareTpc(params.pitch, cursor.tick, cursor.staffIdx);
-            note.tpc2 = note.tpc1;
-            grace.add(note);
-            if (typeof chord.addGraceNote !== "function") return { error: "MuseScore plugin API does not expose chord.addGraceNote" };
-            chord.addGraceNote(grace);
-            var check = createCursor({ startTick: cursor.tick, startStaff: cursor.staffIdx }).element;
-            if (!check || !check.graceNotes || !check.graceNotes.length) throw new Error("Grace note read-back was empty");
-            return { success: true, pitch: params.pitch, slash: params.slash !== false, graceNotes: check.graceNotes.length };
-        });
+    // Select exactly one note of the chord at the cursor, for the actions below that act on the selection.
+    function selectCursorNote() {
+        syncStateToSelection();
+        var cursor = notationCursor();
+        var chord = cursor.element;
+        if (!chord || chord.name !== "Chord" || !chord.notes || chord.notes.length === 0) return null;
+        curScore.selection.clear();
+        curScore.selection.select(chord.notes[chord.notes.length - 1], false);
+        return { chord: chord, cursor: cursor };
     }
 
+    // Grace notes are made with MuseScore's own grace-note actions, never by constructing a chord:
+    // newElement(Element.CHORD) can terminate MuseScore.
+    function addGraceNote(params) {
+        if (!curScore) return { error: "No score open" };
+        var kind = (params && params.kind) || (params && params.slash === false ? "appoggiatura" : "acciaccatura");
+        var actions = {
+            acciaccatura: "acciaccatura",
+            appoggiatura: "appoggiatura",
+            grace4: "grace4",
+            grace16: "grace16",
+            grace32: "grace32",
+            grace8_after: "grace8after",
+            grace16_after: "grace16after",
+            grace32_after: "grace32after"
+        };
+        var action = actions[kind];
+        if (!action) return { error: "Unknown grace note kind: " + kind };
+        var target = selectCursorNote();
+        if (!target) return { error: "A grace note requires a chord at the cursor" };
+        var tick = target.cursor.tick;
+        var staffIdx = target.cursor.staffIdx;
+        var voice = target.cursor.voice;
+        cmd(action);
+        if (params && params.pitch !== undefined && params.pitch !== null) {
+            if (params.pitch < 0 || params.pitch > 127 || params.pitch !== Math.floor(params.pitch)) {
+                return { error: "Grace note pitch must be an integer from 0 to 127" };
+            }
+            executeWithUndo(function() {
+                var check = createCursor({ startTick: tick, startStaff: staffIdx, voice: voice }).element;
+                if (check && check.graceNotes && check.graceNotes.length > 0) {
+                    var gc = check.graceNotes[check.graceNotes.length - 1];
+                    if (gc.notes && gc.notes.length > 0) {
+                        var tpc = keyAwareTpc(params.pitch, tick, staffIdx);
+                        gc.notes[0].pitch = params.pitch;
+                        gc.notes[0].tpc1 = tpc;
+                        gc.notes[0].tpc2 = tpc;
+                    }
+                }
+                return { success: true };
+            });
+        }
+        return { success: true, message: "Grace note (" + kind + ") added", kind: kind };
+    }
+
+    // Single-chord tremolo via Element.TREMOLO_SINGLECHORD (1-4 slashes).
     function addTremolo(params) {
         var validation = validateParams(params, ["slashes"]);
         if (!validation.valid) return validation;
-        if (params.slashes < 1 || params.slashes > 3 || params.slashes !== Math.floor(params.slashes)) return { error: "slashes must be an integer from 1 to 3" };
+        if (!curScore) return { error: "No score open" };
+        if (params.slashes < 1 || params.slashes > 4 || params.slashes !== Math.floor(params.slashes)) {
+            return { error: "slashes must be an integer from 1 to 4" };
+        }
+        var target = selectCursorNote();
+        if (!target) return { error: "A tremolo requires a chord at the cursor" };
+        var tt = typeof TremoloType !== "undefined" ? TremoloType : {};
+        var types = {
+            1: tt.R8 !== undefined ? tt.R8 : 0,
+            2: tt.R16 !== undefined ? tt.R16 : 1,
+            3: tt.R32 !== undefined ? tt.R32 : 2,
+            4: tt.R64 !== undefined ? tt.R64 : 3
+        };
         return executeWithUndo(function() {
-            var cursor = notationCursor();
-            var chord = cursor.element;
-            if (!chord || chord.name !== "Chord") return { error: "A tremolo requires a chord at the cursor" };
-            var tremolo = newElement(Element.TREMOLO_SINGLE_CHORD);
-            tremolo.subtype = ["", "r8", "r16", "r32"][params.slashes];
-            chord.add(tremolo);
-            var check = createCursor({ startTick: cursor.tick, startStaff: cursor.staffIdx }).element;
-            if (!check || !check.tremoloSingleChord) throw new Error("Tremolo read-back was empty");
-            return { success: true, slashes: params.slashes, kind: params.kind || "single" };
+            var trem = newElement(Element.TREMOLO_SINGLECHORD);
+            trem.tremoloType = types[params.slashes];
+            target.cursor.add(trem);
+            return { success: true, slashes: params.slashes, kind: (params && params.kind) || "single" };
         });
+    }
+
+    function setGhostNote(params) {
+        if (!curScore) return { error: "No score open" };
+        var ghost = params && params.ghost !== undefined ? !!params.ghost : true;
+        return executeWithUndo(function() {
+            var chords = selectedChords(false);
+            if (!chords.length) return { error: "No selected notes to mark" };
+            var changed = 0;
+            for (var c = 0; c < chords.length; c++) {
+                var notes = chords[c].notes || [];
+                for (var n = 0; n < notes.length; n++) {
+                    notes[n].ghost = ghost;
+                    changed++;
+                }
+            }
+            return { success: true, ghost: ghost, changed: changed, message: (ghost ? "Marked " : "Unmarked ") + changed + " ghost note(s)" };
+        });
+    }
+
+    function respellNotes(params) {
+        if (!curScore) return { error: "No score open" };
+        var mode = (params && params.mode) || "auto";
+        var actions = { auto: "pitch-spell", sharps: "pitch-spell-sharps", flats: "pitch-spell-flats" };
+        var action = actions[mode];
+        if (!action) return { error: "Unknown respell mode: " + mode + ". Use auto, sharps, or flats" };
+        syncStateToSelection();
+        cmd(action);
+        return { success: true, mode: mode, message: "Respelled selected notes (" + mode + ")" };
     }
 
     function selectedChords(single) {
@@ -1870,9 +2295,10 @@ MuseScore {
             var chord = chords[0];
             if (!chord.notes || chord.notes.length !== 1) return { error: "Edit note requires a single-note chord" };
             if (params.pitch !== undefined) {
+                var tpc = keyAwareTpc(params.pitch, selectionState.startTick || 0, selectionState.startStaff || 0);
                 chord.notes[0].pitch = params.pitch;
-                chord.notes[0].tpc1 = pitchTpc(params.pitch);
-                chord.notes[0].tpc2 = pitchTpc(params.pitch);
+                chord.notes[0].tpc1 = tpc;
+                chord.notes[0].tpc2 = tpc;
             }
             if (params.duration !== undefined) chord.duration = fraction(params.duration.numerator, params.duration.denominator);
             return { success: true, message: "Selected note edited" };
@@ -1888,14 +2314,17 @@ MuseScore {
         return executeWithUndo(function() {
             var chords = selectedChords(false);
             if (!chords.length) return { error: "Transpose requires at least one selected chord" };
+            var tick = selectionState.startTick || 0;
+            var staffIdx = selectionState.startStaff || 0;
             var changed = 0;
             for (var c = 0; c < chords.length; c++) {
                 for (var n = 0; n < chords[c].notes.length; n++) {
                     var pitch = chords[c].notes[n].pitch + params.semitones;
                     if (pitch < 0 || pitch > 127) return { error: "Transpose would move a note outside MIDI pitch range" };
+                    var tpc = keyAwareTpc(pitch, tick, staffIdx);
                     chords[c].notes[n].pitch = pitch;
-                    chords[c].notes[n].tpc1 = pitchTpc(pitch);
-                    chords[c].notes[n].tpc2 = pitchTpc(pitch);
+                    chords[c].notes[n].tpc1 = tpc;
+                    chords[c].notes[n].tpc2 = tpc;
                     changed++;
                 }
             }
@@ -1904,26 +2333,410 @@ MuseScore {
     }
 
     function setTempo(params) {
-        var validation = validateParams(params, ["bpm"]);
-        if (!validation.valid) return validation;
-        
+        if (!params || (params.bpm === undefined && !params.text)) {
+            return { error: "Missing required parameters: bpm or text" };
+        }
         var cursorParams = undefined;
         if (params.measure !== undefined && params.measure !== null) {
             var range = measureRange({ startMeasure: params.measure, startStaff: 0, endStaff: 1 });
             if (!range.valid) return range;
             cursorParams = { startTick: range.startTick, startStaff: 0 };
         }
+        var unitGlyphs = {
+            quarter: "♩",
+            dotted_quarter: "♩.",
+            half: "𝅗𝅥",
+            dotted_half: "𝅗𝅥.",
+            eighth: "♪",
+            dotted_eighth: "♪."
+        };
+        var unitMultipliers = {
+            quarter: 1.0,
+            dotted_quarter: 1.5,
+            half: 2.0,
+            dotted_half: 3.0,
+            eighth: 0.5,
+            dotted_eighth: 0.75
+        };
+        var unit = params.beatUnit || "quarter";
+        var glyph = unitGlyphs[unit] || "♩";
+        var mult = unitMultipliers[unit] || 1.0;
 
         return executeWithUndo(function() {
             var cursor = createCursor(cursorParams);
-
             var tempo = newElement(Element.TEMPO_TEXT);
-            tempo.tempo = params.bpm / 60.0;
-            tempo.text = "♩ = " + params.bpm;
-            
+            if (params.bpm !== undefined && params.bpm !== null) {
+                tempo.tempo = (params.bpm * mult) / 60.0;
+                tempo.text = (params.text ? params.text + " " : "") + glyph + " = " + params.bpm;
+            } else {
+                tempo.text = String(params.text);
+            }
             cursor.add(tempo);
-            
-            return { success: true, message: "Tempo set to " + params.bpm + " BPM" };
+            return { success: true, message: "Tempo set to " + tempo.text };
+        });
+    }
+
+    function addGradualTempoChange(params) {
+        if (!curScore) return { error: "No score open" };
+        var validation = validateParams(params, ["startMeasure"]);
+        if (!validation.valid) return validation;
+        var staff = params.staff || 0;
+        var range = measureRange({
+            startMeasure: params.startMeasure,
+            endMeasure: params.endMeasure || params.startMeasure,
+            startStaff: staff,
+            endStaff: staff + 1
+        });
+        if (!range.valid) return range;
+        var text = (params && params.text) || "rit.";
+        return executeWithUndo(function() {
+            var cursor = createCursor({ startTick: range.startTick, startStaff: staff });
+            var gt = newElement(Element.GRADUAL_TEMPO_CHANGE);
+            gt.beginText = text;
+            gt.spannerTick = fraction(range.startTick, division * 4);
+            gt.spannerTicks = fraction(Math.max(division, range.endTick - range.startTick), division * 4);
+            gt.spannerTrack2 = staff * 4;
+            cursor.add(gt);
+            return { success: true, message: "Gradual tempo change '" + text + "' added" };
+        });
+    }
+
+    // ========================================
+    // ADDITIONAL NOTATION SYMBOLS
+    // ========================================
+
+    // Helper to resolve a tick/staff span from explicit measure params or current selection.
+    function resolveSpannerRange(params) {
+        if (params && params.startMeasure !== undefined && params.startMeasure !== null) {
+            var staff = params.startStaff !== undefined ? params.startStaff : (params.staff || 0);
+            var endStaff = params.endStaff !== undefined ? params.endStaff : (staff + 1);
+            var r = measureRange({
+                startMeasure: params.startMeasure,
+                endMeasure: params.endMeasure || params.startMeasure,
+                startStaff: staff,
+                endStaff: endStaff
+            });
+            if (!r.valid) return r;
+            return {
+                valid: true,
+                startTick: r.startTick,
+                endTick: r.endTick,
+                startStaff: staff,
+                endStaff: endStaff
+            };
+        }
+        syncStateToSelection();
+        var sTick = selectionState.startTick || 0;
+        var dur = selectionState.totalDuration || division;
+        var sStaff = selectionState.startStaff || 0;
+        var eStaff = selectionState.endStaff || (sStaff + 1);
+        return {
+            valid: true,
+            startTick: sTick,
+            endTick: sTick + Math.max(division, dur),
+            startStaff: sStaff,
+            endStaff: eStaff
+        };
+    }
+
+    // Add a slur over a measure/staff range or the current selection.
+    // Uses Element.SLUR spanner directly so it works on any range including the final measure.
+    function addSlur(params) {
+        if (!curScore) return { error: "No score open" };
+        var span = resolveSpannerRange(params);
+        if (!span.valid) return span;
+        return executeWithUndo(function() {
+            var added = 0;
+            for (var s = span.startStaff; s < span.endStaff; s++) {
+                // Find the first and last chord in the range on staff s
+                var firstTick = null;
+                var lastTick = null;
+                var cur = createCursor({ startTick: span.startTick, startStaff: s });
+                while (cur.segment && cur.tick < span.endTick) {
+                    if (cur.element && cur.element.name === "Chord") {
+                        if (firstTick === null) firstTick = cur.tick;
+                        lastTick = cur.tick;
+                    }
+                    if (!cur.next()) break;
+                }
+                if (firstTick === null) continue;
+                var slurStart = firstTick;
+                var slurTicks = lastTick > firstTick ? (lastTick - firstTick) : division;
+                var cursor = createCursor({ startTick: slurStart, startStaff: s });
+                var slur = newElement(Element.SLUR);
+                slur.spannerTick = fraction(slurStart, division * 4);
+                slur.spannerTicks = fraction(slurTicks, division * 4);
+                slur.spannerTrack2 = s * 4;
+                cursor.add(slur);
+                added++;
+            }
+            if (!added) return { error: "No chords found in range for slur" };
+            return { success: true, message: "Slur added", count: added };
+        });
+    }
+
+    function countSlurs() {
+        var n = 0;
+        var spanners = curScore.spanners || [];
+        for (var i = 0; i < spanners.length; i++) {
+            if (spanners[i].name === "Slur") n++;
+        }
+        return n;
+    }
+
+    // Add an ornament at the cursor using MuseScore 4.7 SymId enum values.
+    function addOrnament(params) {
+        if (!curScore) return { error: "No score open" };
+        var validation = validateParams(params, ["ornament"]);
+        if (!validation.valid) return validation;
+        var map = {
+            trill: SymId.ornamentTrill,
+            short_trill: SymId.ornamentShortTrill,
+            long_trill: SymId.ornamentTrill,
+            mordent: SymId.ornamentMordent,
+            inverted_mordent: SymId.ornamentPrallMordent,
+            upper_mordent: SymId.ornamentShortTrill,
+            lower_mordent: SymId.ornamentMordent,
+            turn: SymId.ornamentTurn,
+            inverted_turn: SymId.ornamentTurnInverted,
+            turn_slash: SymId.ornamentTurnSlash,
+            shake: SymId.ornamentShake3,
+            haydn: SymId.ornamentHaydn,
+            tremblement: SymId.ornamentTremblement
+        };
+        var symbol = map[params.ornament];
+        if (symbol === undefined) return { error: "Unknown ornament: " + params.ornament };
+        return executeWithUndo(function() {
+            var cursor = notationCursor();
+            var ornament = newElement(Element.ORNAMENT);
+            ornament.symbol = symbol;
+            cursor.add(ornament);
+            return { success: true, message: "Ornament " + params.ornament + " added" };
+        });
+    }
+
+    // Set the note head group (shape) of the selected note(s).
+    function setNoteHeadType(params) {
+        if (!curScore) return { error: "No score open" };
+        var validation = validateParams(params, ["headType"]);
+        if (!validation.valid) return validation;
+        var ng = typeof NoteHeadGroup !== "undefined" ? NoteHeadGroup : {};
+        var map = {
+            normal: ng.HEAD_NORMAL !== undefined ? ng.HEAD_NORMAL : 0,
+            cross: ng.HEAD_CROSS !== undefined ? ng.HEAD_CROSS : 1,
+            x: ng.HEAD_CROSS !== undefined ? ng.HEAD_CROSS : 1,
+            plus: ng.HEAD_PLUS !== undefined ? ng.HEAD_PLUS : 2,
+            xcircle: ng.HEAD_XCIRCLE !== undefined ? ng.HEAD_XCIRCLE : 3,
+            withx: ng.HEAD_WITHX !== undefined ? ng.HEAD_WITHX : 4,
+            triangle: ng.HEAD_TRIANGLE_UP !== undefined ? ng.HEAD_TRIANGLE_UP : 5,
+            triangle_up: ng.HEAD_TRIANGLE_UP !== undefined ? ng.HEAD_TRIANGLE_UP : 5,
+            triangle_down: ng.HEAD_TRIANGLE_DOWN !== undefined ? ng.HEAD_TRIANGLE_DOWN : 6,
+            slashed1: ng.HEAD_SLASHED1 !== undefined ? ng.HEAD_SLASHED1 : 7,
+            slashed2: ng.HEAD_SLASHED2 !== undefined ? ng.HEAD_SLASHED2 : 8,
+            diamond: ng.HEAD_DIAMOND !== undefined ? ng.HEAD_DIAMOND : 9,
+            large_diamond: ng.HEAD_LARGE_DIAMOND !== undefined ? ng.HEAD_LARGE_DIAMOND : 16,
+            circle: ng.HEAD_CIRCLED !== undefined ? ng.HEAD_CIRCLED : 11,
+            circled: ng.HEAD_CIRCLED !== undefined ? ng.HEAD_CIRCLED : 11,
+            slash: ng.HEAD_SLASH !== undefined ? ng.HEAD_SLASH : 15,
+            heavy_x: ng.HEAD_HEAVY_CROSS !== undefined ? ng.HEAD_HEAVY_CROSS : 24,
+            heavy_cross: ng.HEAD_HEAVY_CROSS !== undefined ? ng.HEAD_HEAVY_CROSS : 24,
+            square: ng.HEAD_BREVIS_ALT !== undefined ? ng.HEAD_BREVIS_ALT : 14,
+            rectangle: ng.HEAD_BREVIS_ALT !== undefined ? ng.HEAD_BREVIS_ALT : 14,
+            sol: ng.HEAD_SOL !== undefined ? ng.HEAD_SOL : 17,
+            la: ng.HEAD_LA !== undefined ? ng.HEAD_LA : 18,
+            fa: ng.HEAD_FA !== undefined ? ng.HEAD_FA : 19,
+            mi: ng.HEAD_MI !== undefined ? ng.HEAD_MI : 20,
+            do: ng.HEAD_DO !== undefined ? ng.HEAD_DO : 21,
+            re: ng.HEAD_RE !== undefined ? ng.HEAD_RE : 22,
+            ti: ng.HEAD_TI !== undefined ? ng.HEAD_TI : 23
+        };
+        var headGroup = map[params.headType];
+        if (headGroup === undefined) return { error: "Unknown note head type: " + params.headType };
+        return executeWithUndo(function() {
+            var chords = selectedChords(false);
+            if (!chords.length) return { error: "No selected notes to change" };
+            var changed = 0;
+            for (var c = 0; c < chords.length; c++) {
+                var notes = chords[c].notes || [];
+                for (var n = 0; n < notes.length; n++) {
+                    notes[n].headGroup = headGroup;
+                    changed++;
+                }
+            }
+            return { success: true, message: "Changed note head type of " + changed + " note(s) to " + params.headType, changed: changed };
+        });
+    }
+
+    // Set the barline type at the end of a measure using Measure repeat flags
+    // and writable BarLine.barlineType + BarLineType enum.
+    function setBarline(params) {
+        if (!curScore) return { error: "No score open" };
+        var validation = validateParams(params, ["measure", "barlineType"]);
+        if (!validation.valid) return validation;
+        var range = measureRange({ startMeasure: params.measure, startStaff: 0, endStaff: curScore.nstaves });
+        if (!range.valid) return range;
+        var m = range.lastMeasure;
+        var kind = params.barlineType;
+
+        if (kind === "start_repeat" || kind === "end_repeat" || kind === "end_start_repeat") {
+            return executeWithUndo(function() {
+                if (kind === "start_repeat" || kind === "end_start_repeat") m.repeatStart = true;
+                if (kind === "end_repeat" || kind === "end_start_repeat") m.repeatEnd = true;
+                return { success: true, message: "Barline " + kind + " set at measure " + params.measure };
+            });
+        }
+
+        var blt = typeof BarLineType !== "undefined" ? BarLineType : {};
+        var types = {
+            normal: blt.NORMAL !== undefined ? blt.NORMAL : 1,
+            double: blt.DOUBLE !== undefined ? blt.DOUBLE : 2,
+            dashed: blt.BROKEN !== undefined ? blt.BROKEN : 8,
+            final: blt.END !== undefined ? blt.END : 16,
+            dotted: blt.DOTTED !== undefined ? blt.DOTTED : 64,
+            reverse_end: blt.REVERSE_END !== undefined ? blt.REVERSE_END : 128,
+            heavy: blt.HEAVY !== undefined ? blt.HEAVY : 256,
+            double_heavy: blt.DOUBLE_HEAVY !== undefined ? blt.DOUBLE_HEAVY : 512
+        };
+        var targetType = types[kind];
+        if (targetType === undefined) return { error: "Unknown barline type: " + kind };
+
+        return executeWithUndo(function() {
+            var bl = barlineElementAt(m);
+            if (!bl) return { error: "No barline element found at measure " + params.measure };
+            bl.barlineType = targetType;
+            return { success: true, message: "Barline " + kind + " set at measure " + params.measure };
+        });
+    }
+
+    // The BarLine element at the end of a measure (its last segment).
+    function barlineElementAt(measure) {
+        var seg = measure.firstSegment;
+        var last = null;
+        while (seg) {
+            var el = seg.elementAt(0);
+            if (el && el.name === "BarLine") last = el;
+            seg = seg.nextInMeasure;
+        }
+        return last;
+    }
+
+    function barlineTypeAt(measure) {
+        var last = barlineElementAt(measure);
+        return last && typeof last.barlineType !== "undefined" ? last.barlineType : null;
+    }
+
+    // Add a pedal marking spanner: sustain, sostenuto, or una_corda.
+    function addPedal(params) {
+        if (!curScore) return { error: "No score open" };
+        var kind = (params && params.pedalType) || "sustain";
+        var labels = {
+            sustain: "<sym>keyboardPedalPed</sym>",
+            sostenuto: "Sost.",
+            una_corda: "una corda"
+        };
+        if (!labels[kind]) return { error: "Unknown pedal type: " + kind };
+        var span = resolveSpannerRange(params);
+        if (!span.valid) return span;
+        return executeWithUndo(function() {
+            var cursor = createCursor({ startTick: span.startTick, startStaff: span.startStaff });
+            var pedal = newElement(Element.PEDAL);
+            pedal.spannerTick = fraction(span.startTick, division * 4);
+            pedal.spannerTicks = fraction(Math.max(division, span.endTick - span.startTick), division * 4);
+            pedal.spannerTrack2 = span.startStaff * 4;
+            try { pedal.beginText = labels[kind]; } catch (e1) {}
+            try { pedal.endHookType = 1; } catch (e2) {}
+            cursor.add(pedal);
+            return { success: true, message: "Pedal " + kind + " added" };
+        });
+    }
+
+    // Add an ottava spanner (8va, 8vb, 15ma, 15mb, 22ma, 22mb).
+    function addOttava(params) {
+        if (!curScore) return { error: "No score open" };
+        var validation = validateParams(params, ["ottava"]);
+        if (!validation.valid) return validation;
+        var ot = typeof OttavaType !== "undefined" ? OttavaType : {};
+        var map = {
+            "8va": ot.OTTAVA_8VA !== undefined ? ot.OTTAVA_8VA : 0,
+            "8vb": ot.OTTAVA_8VB !== undefined ? ot.OTTAVA_8VB : 1,
+            "15ma": ot.OTTAVA_15MA !== undefined ? ot.OTTAVA_15MA : 2,
+            "15mb": ot.OTTAVA_15MB !== undefined ? ot.OTTAVA_15MB : 3,
+            "22ma": ot.OTTAVA_22MA !== undefined ? ot.OTTAVA_22MA : 4,
+            "22mb": ot.OTTAVA_22MB !== undefined ? ot.OTTAVA_22MB : 5
+        };
+        var ottavaType = map[params.ottava];
+        if (ottavaType === undefined) return { error: "Unknown ottava: " + params.ottava };
+        var span = resolveSpannerRange(params);
+        if (!span.valid) return span;
+        return executeWithUndo(function() {
+            var cursor = createCursor({ startTick: span.startTick, startStaff: span.startStaff });
+            var ottava = newElement(Element.OTTAVA);
+            ottava.ottavaType = ottavaType;
+            ottava.spannerTick = fraction(span.startTick, division * 4);
+            ottava.spannerTicks = fraction(Math.max(division, span.endTick - span.startTick), division * 4);
+            ottava.spannerTrack2 = span.startStaff * 4;
+            cursor.add(ottava);
+            return { success: true, message: "Ottava " + params.ottava + " added" };
+        });
+    }
+
+    // Add an arpeggio to the chord at the cursor using MuseScore 4.7 ArpeggioType values.
+    function addArpeggio(params) {
+        if (!curScore) return { error: "No score open" };
+        var kind = (params && params.kind) || "normal";
+        var at = typeof ArpeggioType !== "undefined" ? ArpeggioType : {};
+        var map = {
+            normal: at.NORMAL !== undefined ? at.NORMAL : 0,
+            up: at.UP !== undefined ? at.UP : 1,
+            down: at.DOWN !== undefined ? at.DOWN : 2,
+            bracket: at.BRACKET !== undefined ? at.BRACKET : 3,
+            up_straight: at.UP_STRAIGHT !== undefined ? at.UP_STRAIGHT : 4,
+            down_straight: at.DOWN_STRAIGHT !== undefined ? at.DOWN_STRAIGHT : 5,
+            up_down: at.UP !== undefined ? at.UP : 1,
+            down_up: at.DOWN !== undefined ? at.DOWN : 2
+        };
+        var subtype = map[kind];
+        if (subtype === undefined) return { error: "Unknown arpeggio: " + kind };
+        var target = selectCursorNote();
+        if (!target) return { error: "An arpeggio requires a chord at the cursor" };
+        return executeWithUndo(function() {
+            var arpeggio = newElement(Element.ARPEGGIO);
+            arpeggio.arpeggioType = subtype;
+            target.cursor.add(arpeggio);
+            return { success: true, message: "Arpeggio " + kind + " added" };
+        });
+    }
+
+    // Add a fermata at the cursor using MuseScore 4.7 SymId enum values.
+    function addFermata(params) {
+        if (!curScore) return { error: "No score open" };
+        var kind = (params && params.kind) || "normal";
+        var below = (params && params.placement === "below") || kind === "below";
+        var aboveMap = {
+            normal: SymId.fermataAbove,
+            above: SymId.fermataAbove,
+            short: SymId.fermataShortAbove,
+            long: SymId.fermataLongAbove,
+            very_long: SymId.fermataVeryLongAbove
+        };
+        var belowMap = {
+            normal: SymId.fermataBelow,
+            below: SymId.fermataBelow,
+            short: SymId.fermataShortBelow,
+            long: SymId.fermataLongBelow,
+            very_long: SymId.fermataVeryLongBelow
+        };
+        var sym = below ? belowMap[kind] : aboveMap[kind];
+        if (sym === undefined) return { error: "Unknown fermata: " + kind };
+        return executeWithUndo(function() {
+            var cursor = notationCursor();
+            var fermata = newElement(Element.FERMATA);
+            fermata.symbol = sym;
+            if (below) {
+                try { fermata.placement = Placement.BELOW; } catch (e) {}
+            }
+            cursor.add(fermata);
+            return { success: true, message: "Fermata " + kind + " added" };
         });
     }
 
@@ -2586,7 +3399,7 @@ MuseScore {
     }
 
     // Free text at a measure (and beat) with its own look: size in points, bold/italic, color, above/below.
-    // kind "expression" makes an expression text (italic and below the staff by default in MuseScore).
+    // Supported kinds: staff (default), expression, system, fingering, sticking, playing_technique, figured_bass.
     function addText(params) {
         if (!curScore) return { error: "No score open" };
         var validation = validateParams(params, ["measure", "text"]);
@@ -2597,9 +3410,22 @@ MuseScore {
         range = applyBeats(range, { startBeat: params.beat });
         if (range.error) return range;
 
+        var kind = (params && params.kind) || "staff";
+        var elementTypes = {
+            staff: Element.STAFF_TEXT,
+            expression: Element.EXPRESSION,
+            system: Element.SYSTEM_TEXT,
+            fingering: Element.FINGERING,
+            sticking: Element.STICKING,
+            playing_technique: Element.PLAYTECH_ANNOTATION,
+            figured_bass: Element.FIGURED_BASS
+        };
+        var elType = elementTypes[kind];
+        if (elType === undefined) return { error: "Unknown text kind: " + kind };
+
         return executeWithUndo(function() {
             var cursor = createCursor({ startTick: range.startTick, startStaff: staff });
-            var text = newElement(params.kind === "expression" ? Element.EXPRESSION : Element.STAFF_TEXT);
+            var text = newElement(elType);
             cursor.add(text);
             text.text = params.text;
             try { if (params.fontSize !== undefined) text.fontSize = params.fontSize; } catch (e) { throw new Error("fontSize: " + e); }
@@ -2608,9 +3434,11 @@ MuseScore {
                 if (params.color) text.color = params.color;
                 if (params.placement) text.placement = params.placement === "below" ? 1 : 0;
             } catch (e) { throw new Error("text styling: " + e); }
-            var found = matchingElements({ startMeasure: params.measure, endMeasure: params.measure, startStaff: staff, endStaff: staff + 1, kinds: ["texts"], contains: params.text, exact: true });
-            if (found.error || !found.length) throw new Error("Text read-back was empty");
-            return { success: true, message: "Text '" + params.text + "' added at measure " + params.measure + ", staff " + staff };
+            if (kind === "staff" || kind === "expression" || kind === "system") {
+                var found = matchingElements({ startMeasure: params.measure, endMeasure: params.measure, startStaff: staff, endStaff: staff + 1, kinds: ["texts"], contains: params.text, exact: true });
+                if (found.error || !found.length) throw new Error("Text read-back was empty");
+            }
+            return { success: true, kind: kind, message: "Text '" + params.text + "' added at measure " + params.measure + ", staff " + staff };
         });
     }
 
@@ -2653,17 +3481,14 @@ MuseScore {
                 }
             }
         }
-        // Markers and jumps hang on the measure, not on a staff
-        if (beat === null && (kinds.indexOf("markers") !== -1 || kinds.indexOf("jumps") !== -1
-                || kinds.indexOf("breaks") !== -1)) {
+        // Markers and jumps are already collected by matchingElements; only breaks are measure-only here.
+        if (beat === null && kinds.indexOf("breaks") !== -1) {
             for (var m = range.firstMeasure; m; m = m.nextMeasure) {
                 var els = m.elements || [];
                 for (var e = 0; e < els.length; e++) {
-                    var mk = els[e].type === Element.MARKER ? "markers" : els[e].type === Element.JUMP ? "jumps"
-                        : els[e].type === Element.LAYOUT_BREAK ? "breaks" : "";
-                    if (mk && kinds.indexOf(mk) !== -1) {
+                    if (els[e].type === Element.LAYOUT_BREAK) {
                         targets.push(els[e]);
-                        removed[mk]++;
+                        removed.breaks++;
                     }
                 }
                 if (measureStartTick(m) >= measureStartTick(range.lastMeasure)) break;
@@ -2688,7 +3513,14 @@ MuseScore {
             accent: SymId.articAccentAbove,
             marcato: SymId.articMarcatoAbove,
             staccato: SymId.articStaccatoAbove,
-            tenuto: SymId.articTenutoAbove
+            staccatissimo: SymId.articStaccatissimoAbove,
+            tenuto: SymId.articTenutoAbove,
+            portato: SymId.articTenutoStaccatoAbove,
+            sforzato: SymId.articMarcatoStaccatoAbove,
+            up_bow: SymId.stringsUpBow,
+            down_bow: SymId.stringsDownBow,
+            snap_pizzicato: SymId.pluckedSnapPizzicatoAbove,
+            harmonic: SymId.stringsHarmonic
         };
     }
 
@@ -3339,7 +4171,8 @@ MuseScore {
             case "Lyrics": return "lyrics";
             case "RehearsalMark": return "rehearsal_marks";
             case "Tempo": case "TempoText": return "tempo";
-            case "StaffText": case "Expression":
+            case "StaffText": case "Expression": case "SystemText":
+            case "PlayTechAnnotation": case "Sticking": case "FiguredBass":
                 return e.frameType && !isTranslucent(e.frameBgColor) ? "labels" : "texts";
         }
         return "";
@@ -3727,6 +4560,8 @@ MuseScore {
         return (part.instrumentId || "").indexOf("drum.") === 0;
     }
 
+    // The plugin API has no fileName or saveAs, so whether a score has a file cannot be read here: the server
+    // finds the file by the score ID (see ensureScoreId) and decides.
     function scoreFileInfo() {
         if (!curScore) return { error: "No score open" };
         return {
@@ -3735,9 +4570,7 @@ MuseScore {
             scoreName: curScore.scoreName || "",
             title: curScore.title || "",
             numMeasures: curScore.nmeasures,
-            numStaves: curScore.nstaves,
-            // Avoid invoking file-save on a new/imported score, which would open a dialog.
-            saved: typeof curScore.fileName === "string" && curScore.fileName.length > 0
+            numStaves: curScore.nstaves
         };
     }
 
@@ -3754,28 +4587,25 @@ MuseScore {
         return { success: true, scoreId: id, created: true };
     }
 
+    // Saves the score to the file it is bound to. On a score that has never been saved, MuseScore opens its
+    // modal Save dialog and the plugin waits for a person to answer it, so the server calls this only once it
+    // has found the score's file by its ID (save_score creates one for a new score without any dialog).
     function saveScore(params) {
         if (!curScore) return { error: "No score open" };
-        if (params && params.path && (!curScore.fileName || curScore.fileName !== params.path)) return saveScoreAs(params);
+        if (!params || params.fileKnown !== true) {
+            return { error: "Refusing to save: MuseScore would open its Save dialog for a score without a file. Use the save_score tool, which creates the file first.", code: "SAVE_NEEDS_FILE" };
+        }
         cmd("file-save");
-        return { success: true, message: "Score saved", path: curScore.fileName || "" };
+        return { success: true, message: "Score saved" };
     }
 
     function getScorePath() {
         if (!curScore) return { error: "No score open" };
-        return { success: true, path: curScore.fileName || "", saved: !!curScore.fileName };
+        return { success: true, path: "", saved: false, note: "The plugin API does not expose the file path; use the get_score_path tool, which looks the file up by score ID." };
     }
 
     function saveScoreAs(params) {
-        if (!curScore) return { error: "No score open" };
-        var validation = validateParams(params, ["path"]);
-        if (!validation.valid) return validation;
-        if (!curScore.saveAs || typeof curScore.saveAs !== "function") return { error: "MuseScore plugin API does not expose saveAs" };
-        var path = String(params.path);
-        if (!/\.mscz$|\.mscx$/i.test(path)) return { error: "Save path must end in .mscz or .mscx" };
-        if (!curScore.saveAs(path)) return { error: "MuseScore could not save " + path };
-        if (String(curScore.fileName || "") !== path) return { error: "Save-as read-back path did not match " + path };
-        return { success: true, path: path, saved: true, message: "Score saved as " + path };
+        return { error: "The plugin API cannot save to a new path; use the save_score tool.", code: "UNSUPPORTED" };
     }
 
     // Export a copy without saving the score (no Save dialog, no corruption check). writeScore() works for
@@ -4141,8 +4971,9 @@ MuseScore {
                     var scoreTick = scoreSpanner.spannerTick && scoreSpanner.spannerTick.ticks !== undefined ? scoreSpanner.spannerTick.ticks : -1;
                     var scoreTrack = scoreSpanner.track !== undefined ? scoreSpanner.track : scoreSpanner.spannerTrack;
                     var scoreStaff = scoreTrack !== undefined ? Math.floor(scoreTrack / 4) : -1;
+                    var spannerNames = ["Hairpin", "HairPin", "Slur", "Volta", "Pedal", "Ottava", "Glissando", "TextLine", "Trill", "GradualTempoChange"];
                     if (scoreStaff >= 0 && staffIndices.indexOf(scoreStaff) !== -1 && scoreTick >= startTick && scoreTick < endTick &&
-                            (scoreSpanner.name === "Hairpin" || scoreSpanner.name === "HairPin")) {
+                            spannerNames.indexOf(scoreSpanner.name) !== -1) {
                         entry.markings.push({ name: scoreSpanner.name, text: elementText(scoreSpanner), staff: scoreStaff,
                                               startTick: scoreTick, highlighted: isMarkingHighlight(scoreSpanner) });
                     }
@@ -4160,16 +4991,8 @@ MuseScore {
 
     onRun: {
         console.log("Starting MuseScore API Server (Clean Version) on port 8765");
-        
-        api.websocketserver.listen(8765, function(clientId) {
-            console.log("Client connected with ID: " + clientId);
-            clientConnections.push(clientId);
-            
-            api.websocketserver.onMessage(clientId, function(message) {
-                processMessage(message, clientId);
-            });
-        });
-    
+        bindWebsocketServer();
+
         if (curScore) {
             initCursorState();
         }

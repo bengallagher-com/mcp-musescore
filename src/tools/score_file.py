@@ -7,8 +7,10 @@ bring back.
 """
 
 import asyncio
+import os
 import re
 import shutil
+import tempfile
 import time
 from pathlib import Path
 from typing import (
@@ -33,11 +35,13 @@ from ..mscz import apply_measure_repeats as write_measure_repeats
 from ..mscz import (
     set_instrument_transposition as write_instrument_transposition,
 )
+from ..mscz.cli import convert_to_mscz
 from ..mscz.frames import header_texts, set_header, set_structure_page
 from ..mscz.frames import set_end_notes as write_end_notes
 from ..mscz.locate import (
     OpenPartError,
     backup_score,
+    find_files_with_score_id,
     list_backups,
     locate_open_score,
     new_score_id,
@@ -46,6 +50,12 @@ from ..mscz.locate import (
     write_score_id,
 )
 from ..mscz.measure_repeats import measure_lengths
+from ..mscz.notation_xml import (
+    add_breath_mark_xml,
+    add_glissando_xml,
+    set_instrument_sound_xml,
+    set_staff_mute_xml,
+)
 from ..mscz.parts import detach_part, part_name
 from ..mscz.rolls import simplify_roll as write_roll
 from ..mscz.staff_metadata import set_staff_metadata as write_staff_metadata
@@ -67,6 +77,85 @@ REOPEN_GAP = 4.0
 _last_reopen = 0.0
 
 
+def adoptable_file(path: Path, info: Dict) -> bool:
+    """Tell whether an existing file is certainly the open score's own file.
+
+    A score opened from a file has no score ID in that file until the plugin
+    first saves it, so the ID search cannot find it. The file is accepted when
+    it carries no ID of its own, is named after the open score and has its
+    number of staves and measures. Only then is it safe to save the score
+    without a dialog.
+
+    Args:
+        path (Path): The file the caller says holds the open score.
+        info (Dict): The plugin's scoreFileInfo of the open score.
+
+    Returns:
+        adoptable (bool): True if the file can be taken for the score's file.
+    """
+    try:
+        if not path.is_file() or read_score_id(path) is not None:
+            return False
+        name = str(info.get("scoreName") or "").strip().lower()
+        if not name or name != path.stem.lower():
+            return False
+        return score_shape(path) == (
+            info.get("numStaves", 0),
+            info.get("numMeasures", 0),
+        )
+    except ScoreFileError:
+        return False
+
+
+async def save_bound_score(
+    client: MuseScoreClient,
+    score_id: str,
+    info: Dict,
+    bound: List[Path],
+    explicit: Optional[str] = None,
+    reopen_part: bool = True,
+) -> Path:
+    """Save the open score into the file it is bound to, and return that file.
+
+    Only call this when a file for the score is known to exist: the plugin's
+    saveScore opens a modal Save dialog for a score without a file, which blocks
+    the plugin until a person answers it.
+
+    Args:
+        client (MuseScoreClient): The client to the plugin.
+        score_id (str): The open score's score ID.
+        info (Dict): The plugin's scoreFileInfo of the open score.
+        bound (List[Path]): The existing files that belong to the score.
+        explicit (Optional[str]): A score file given by the user, checked
+            instead of searching.
+        reopen_part (bool): Whether to open a part's new file right away.
+
+    Returns:
+        path (Path): The score file, matching the open score's staves and
+            measures.
+
+    Raises:
+        ToolError: If the file cannot be found or does not match the open score.
+    """
+    await client.request("saveScore", {"fileKnown": True})
+    known = list(bound)
+    if score_id in KNOWN_PATHS:
+        known.append(KNOWN_PATHS[score_id])
+    shape = (info.get("numStaves", 0), info.get("numMeasures", 0))
+    try:
+        path = locate_open_score(
+            score_id, *shape, explicit=explicit, known=known
+        )
+    except OpenPartError as part:
+        return await open_part_as_score(
+            client, part.path, part.entry, shape, reopen_part
+        )
+    except ScoreFileError as e:
+        raise ToolError(str(e))
+    KNOWN_PATHS[score_id] = path
+    return path
+
+
 async def open_score_path(
     client: MuseScoreClient,
     score_path: Optional[str] = None,
@@ -74,11 +163,13 @@ async def open_score_path(
 ) -> Path:
     """Save the open score and return its file.
 
-    The file is identified by the score ID the plugin keeps in its metadata. A
-    file is only returned if it carries the open score's ID and has its number
-    of staves and measures. If the open score is a part tab, the part becomes a
-    file of its own; with reopen_part=False it is not opened yet (the caller
-    edits it and reopens it once, see PART_SOURCES).
+    The file is identified by the score ID the plugin keeps in its metadata. The
+    plugin cannot tell whether a score has a file, so the files that carry the
+    ID are looked up first, without saving; only if there is one is the score
+    saved (silently). A file is only returned if it carries the open score's ID
+    and has its number of staves and measures. If the open score is a part tab,
+    the part becomes a file of its own; with reopen_part=False it is not opened
+    yet (the caller edits it and reopens it once, see PART_SOURCES).
 
     Args:
         client (MuseScoreClient): The client to the plugin.
@@ -90,37 +181,27 @@ async def open_score_path(
         path (Path): The score file.
 
     Raises:
-        ToolError: If the file cannot be found or does not match the open score.
+        ToolError: If the score has no file yet (save_score creates one), or the
+            file cannot be found or does not match the open score.
     """
     score_id = (await client.request("ensureScoreId"))["scoreId"]
     info = await client.request("scoreFileInfo")
-    if info.get("saved") is False:
-        raise ToolError(
-            "The open score has not been saved to a file. Save it in MuseScore "
-            "first, then run this tool again."
-        )
-    await client.request("saveScore")
     known = [KNOWN_PATHS[score_id]] if score_id in KNOWN_PATHS else []
-    try:
-        path = locate_open_score(
-            score_id,
-            info.get("numStaves", 0),
-            info.get("numMeasures", 0),
-            explicit=score_path,
-            known=known,
+    explicit = Path(score_path).expanduser() if score_path else None
+    bound = find_files_with_score_id(
+        score_id, known + ([explicit] if explicit else [])
+    )
+    if not bound and explicit is not None and adoptable_file(explicit, info):
+        bound = [explicit]
+    if not bound:
+        raise ToolError(
+            "The open score has not been saved to a file yet, or its file cannot be found. Call "
+            "save_score(score_path=...) with the path it should be saved to (an existing file of this "
+            "score is fine too), then run this tool again."
         )
-    except OpenPartError as part:
-        return await open_part_as_score(
-            client,
-            part.path,
-            part.entry,
-            (info.get("numStaves", 0), info.get("numMeasures", 0)),
-            reopen_part,
-        )
-    except ScoreFileError as e:
-        raise ToolError(str(e))
-    KNOWN_PATHS[score_id] = path
-    return path
+    return await save_bound_score(
+        client, score_id, info, bound, score_path, reopen_part
+    )
 
 
 def part_file_name(source: Path, name: str) -> Path:
@@ -303,6 +384,241 @@ async def reopen_in_place(
     }
 
 
+def checked_save_path(value: str) -> Path:
+    """Validate the destination of save_score.
+
+    Args:
+        value (str): The path the agent gave.
+
+    Returns:
+        path (Path): Expanded, absolute path of a .mscz or .mscx file whose
+            folder exists.
+
+    Raises:
+        ToolError: If the path is empty, has another suffix, is a directory, or
+            its folder does not exist.
+    """
+    path = explicit_score_path(value, must_exist=False)
+    if path.is_dir():
+        raise ToolError(f"{path} is a folder; give a .mscz file path")
+    if not path.parent.is_dir():
+        raise ToolError(
+            f"The folder {path.parent} does not exist; create it first or choose another path"
+        )
+    return path
+
+
+def replace_file(source: Path, target: Path) -> None:
+    """Put a copy of `source` at `target`, replacing what is there.
+
+    The copy is written next to `target` first, so a failure never leaves a
+    half-written score behind.
+
+    Args:
+        source (Path): The file to copy; its modification time is kept.
+        target (Path): The destination.
+    """
+    staging = target.with_name(f".{target.name}.{uuid_hex()}.tmp")
+    try:
+        shutil.copy2(source, staging)
+        os.replace(staging, target)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def uuid_hex() -> str:
+    """Return a short random string for temporary file names."""
+    return new_score_id()[4:]
+
+
+async def save_score_at(
+    client: MuseScoreClient, path: Path, overwrite: bool, reopen: bool
+) -> Dict:
+    """Make sure the open score is persisted at exactly `path`.
+
+    A score that already has a file (found by its score ID) is saved there
+    with MuseScore's own save, which is silent and lossless, and copied to
+    `path` if that is another file. A new score has no file, and the plugin
+    can neither save it under a name nor call its Save command without a modal
+    dialog, so it is exported as MusicXML, converted to a score file by
+    MuseScore's command line, and reopened from that file.
+
+    Args:
+        client (MuseScoreClient): The client to the plugin.
+        path (Path): The destination, from checked_save_path.
+        overwrite (bool): Whether another existing file at `path` may be
+            replaced.
+        reopen (bool): For a new score: whether to open the new file in place
+            of the open score (so MuseScore saves to it from now on).
+
+    Returns:
+        result (Dict): "success", "operation" ("save", "save_as" or "create"),
+            "file", "fidelity" and, as the case may be, "reopened", "source",
+            "warnings".
+
+    Raises:
+        ToolError: If `path` is taken by another file, the file cannot be found
+            or written, or does not match the open score.
+    """
+    score_id = (await client.request("ensureScoreId"))["scoreId"]
+    info = await client.request("scoreFileInfo")
+    known = [KNOWN_PATHS[score_id]] if score_id in KNOWN_PATHS else []
+    bound = find_files_with_score_id(
+        score_id, known + ([path] if path.exists() else [])
+    )
+    if not bound and path.is_file() and adoptable_file(path, info):
+        bound = [path]
+    if bound:
+        return await save_bound_at(client, path, score_id, info, bound, overwrite)
+    return await create_score_file(
+        client, path, score_id, info, overwrite, reopen
+    )
+
+
+async def save_bound_at(
+    client: MuseScoreClient,
+    path: Path,
+    score_id: str,
+    info: Dict,
+    bound: List[Path],
+    overwrite: bool,
+) -> Dict:
+    """Save a score that has a file, and copy it to `path` if that differs.
+
+    Args:
+        client (MuseScoreClient): The client to the plugin.
+        path (Path): The requested destination.
+        score_id (str): The open score's score ID.
+        info (Dict): The plugin's scoreFileInfo of the open score.
+        bound (List[Path]): The existing files that belong to the score.
+        overwrite (bool): Whether another existing file at `path` may be
+            replaced.
+
+    Returns:
+        result (Dict): See save_score_at.
+
+    Raises:
+        ToolError: If the copy would replace another file, or the file cannot
+            be found or does not match the open score.
+    """
+    current = await save_bound_score(client, score_id, info, bound)
+    if current.resolve() == path.resolve():
+        return {
+            "success": True,
+            "operation": "save",
+            "file": str(current),
+            "fidelity": "full",
+            "saved": True,
+        }
+    if path.suffix.lower() != current.suffix.lower():
+        raise ToolError(
+            f"The score is saved in {current} ({current.suffix}); it cannot be copied to a {path.suffix} "
+            "file. Use a path with the same suffix."
+        )
+    if path.exists() and not overwrite:
+        raise ToolError(
+            f"{path} already exists; pass overwrite=True to replace it. The score itself was saved in {current}."
+        )
+    if path.exists() and not path.is_file():
+        raise ToolError(f"{path} is not a regular file")
+    replace_file(current, path)
+    return {
+        "success": True,
+        "operation": "save_as",
+        "file": str(path),
+        "source": str(current),
+        "fidelity": "full",
+        "saved": True,
+        "note": f"The open score stays bound to {current}; {path} is a copy.",
+    }
+
+
+async def create_score_file(
+    client: MuseScoreClient,
+    path: Path,
+    score_id: str,
+    info: Dict,
+    overwrite: bool,
+    reopen: bool,
+) -> Dict:
+    """Write a score that has no file yet to `path`, through MusicXML.
+
+    Args:
+        client (MuseScoreClient): The client to the plugin.
+        path (Path): The new score file.
+        score_id (str): The open score's score ID.
+        info (Dict): The plugin's scoreFileInfo of the open score.
+        overwrite (bool): Whether an existing file at `path` may be replaced.
+        reopen (bool): Whether to open the new file in place of the open score.
+
+    Returns:
+        result (Dict): See save_score_at.
+
+    Raises:
+        ToolError: If `path` is taken, the export or conversion fails, or the
+            converted file does not match the open score.
+    """
+    if path.exists() and not overwrite:
+        raise ToolError(
+            f"{path} already exists and is not this score's file; pass overwrite=True to replace it, "
+            "or choose another path."
+        )
+    if path.exists() and not path.is_file():
+        raise ToolError(f"{path} is not a regular file")
+    shape = (info.get("numStaves", 0), info.get("numMeasures", 0))
+    warnings = [
+        "This first save went through MusicXML: a few MuseScore-only details (e.g. highlights, boxed labels, "
+        "some layout) may be lost. Later saves are lossless."
+    ]
+    with tempfile.TemporaryDirectory(prefix="mcp-musescore-") as tmp:
+        exported = Path(tmp) / "score.mxl"
+        await client.request(
+            "exportScore", {"path": str(exported), "format": "mxl"}
+        )
+        if not exported.is_file():
+            raise ToolError(
+                "MuseScore did not write the MusicXML export; the score was not saved."
+            )
+        converted = convert_to_mscz(exported, Path(tmp) / path.name)
+        try:
+            if read_score_id(converted) != score_id:
+                write_score_id(converted, score_id)
+            found = score_shape(converted)
+        except ScoreFileError as e:
+            raise ToolError(f"The converted file is not a valid score: {e}")
+        if found != shape:
+            raise ToolError(
+                f"The converted file has {found[0]} staves and {found[1]} bars, but the open score has "
+                f"{shape[0]} and {shape[1]}; nothing was written. Save it once in MuseScore with File > Save."
+            )
+        replace_file(converted, path)
+    result: Dict[str, Any] = {
+        "success": True,
+        "operation": "create",
+        "file": str(path),
+        "fidelity": "musicxml-roundtrip",
+        "saved": True,
+        "reopened": False,
+    }
+    if reopen:
+        reopened = await reopen_in_place(client, path)
+        result["reopened"] = reopened["reopened"]
+        if reopened["reopened"]:
+            KNOWN_PATHS[score_id] = path
+        else:
+            result["next_step"] = reopened["next_step"]
+            warnings.append(
+                "The file was written but MuseScore did not reopen it, so the open score is still not bound to it."
+            )
+    else:
+        warnings.append(
+            "reopen=False: the open score is not bound to the new file yet; open it (open_score) before "
+            "using tools that edit the file."
+        )
+    result["warnings"] = warnings
+    return result
+
+
 class RepeatGroup(BaseModel):
     start: Bar = Field(
         description=f"First bar to turn into repeat signs, {BAR_HELP}"
@@ -424,31 +740,34 @@ def setup_score_file_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
 
     @mcp.tool(
         description=(
-            "Save the currently open score to its existing file. The score must "
-            "already have a file; pass its explicit .mscz or .mscx path so the "
-            "server can verify the score identity before saving. This never opens "
-            "a Save dialog or chooses a path."
+            "Make sure the open score is saved in a file at exactly score_path (.mscz or .mscx; the folder must "
+            "exist). A score that already has a file is saved there silently and, if score_path is another "
+            "file, copied to it (a lossless Save As; an existing different file is only replaced with "
+            "overwrite=True). A brand-new score has no file: it is written to score_path by exporting MusicXML "
+            "and converting it with MuseScore's command line (set MUSESCORE_BIN if it is not found), then "
+            "reopened from that file so later saves are silent and lossless. That first save goes through "
+            "MusicXML, so a few MuseScore-only details (highlights, boxed labels) may be lost; the reply says "
+            "so. The file tools (set_score_header, set_end_notes, ...) need the score to have a file: call this "
+            "first. This never opens a Save dialog."
         ),
         tags={"score", "file"},
     )
     async def save_score(
-        score_path: Annotated[str, "Explicit existing .mscz or .mscx path"]
+        score_path: Annotated[
+            str,
+            "Where the score must be saved: an absolute .mscz or .mscx path in an existing folder",
+        ],
+        overwrite: Annotated[
+            bool,
+            "Replace a different existing file at score_path (never needed to save into the score's own file)",
+        ] = False,
+        reopen: Annotated[
+            bool,
+            "For a new score: reopen it from the new file so MuseScore saves there from now on. Leave it on.",
+        ] = True,
     ):
-        path = explicit_score_path(score_path, must_exist=False)
-        if not path.exists():
-            result = await client.request("saveScoreAs", {"path": str(path)})
-            if not result.get("saved"):
-                raise ToolError("MuseScore did not confirm save-as: " + str(result))
-            if not path.is_file():
-                raise ToolError(f"MuseScore reported save-as but no file exists: {path}")
-            return {"success": True, "operation": "save_as", "file": str(path), "saved": True}
-        resolved = await open_score_path(client, str(path))
-        return {
-            "success": True,
-            "operation": "save",
-            "file": str(resolved),
-            "saved": True,
-        }
+        path = checked_save_path(score_path)
+        return await save_score_at(client, path, overwrite, reopen)
 
     @mcp.tool(
         description=(
@@ -477,12 +796,25 @@ def setup_score_file_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
         }
 
     @mcp.tool(
-        description="Read the current score's file path and whether it has been saved.",
+        description=(
+            "Find the file of the open score without saving anything: path is its file (the most recently "
+            "saved one if there are several), '' if it has none, saved says whether one was found, candidates "
+            "lists all files carrying this score's identity. A new score has no file until save_score writes "
+            "one; a score opened from a file is only recognised after it was saved through this server once."
+        ),
         tags={"score", "file"},
         annotations={"readOnlyHint": True},
     )
     async def get_score_path():
-        return await client.request("getScorePath")
+        score_id = (await client.request("ensureScoreId"))["scoreId"]
+        known = [KNOWN_PATHS[score_id]] if score_id in KNOWN_PATHS else []
+        found = find_files_with_score_id(score_id, known)
+        return {
+            "success": True,
+            "path": str(found[0]) if found else "",
+            "saved": bool(found),
+            "candidates": [str(p) for p in found],
+        }
 
     @mcp.tool(
         description=(
@@ -965,3 +1297,116 @@ def setup_score_file_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
             "previous_version_backup": str(current),
             **(await reopen(path)),
         }
+
+    @mcp.tool(
+        description=(
+            "Add a breath mark or caesura after a chord in a bar (breath, caesura, caesura_short, caesura_curved). "
+            "Writes into the score file and reloads it in MuseScore (undo with restore_backup)."
+        ),
+        tags={"notation"},
+    )
+    async def add_breath_mark(
+        measure: Annotated[
+            Optional[Bar],
+            f"Bar, {BAR_HELP}. Defaults to the cursor's current bar.",
+        ] = None,
+        kind: Annotated[
+            Literal["breath", "caesura", "caesura_short", "caesura_curved"],
+            "Breath mark kind",
+        ] = "breath",
+        staff: Annotated[Optional[int], "Staff (0-based; defaults to cursor staff)"] = None,
+        chord_index: Annotated[int, "0-based chord/rest index in the bar (-1 for last)"] = 0,
+        score_path: Annotated[
+            Optional[str],
+            "Path of the score file. Defaults to the file of the score open in MuseScore.",
+        ] = None,
+    ):
+        bars = await bar_numbers(client)
+        if measure is None or staff is None:
+            cursor = await client.request("getCursorInfo")
+            pos = int(cursor.get("measure") or 1) if measure is None else bars.position(measure)
+            target_staff = int(cursor.get("staff") or 0) if staff is None else staff
+        else:
+            pos = bars.position(measure)
+            target_staff = staff
+
+        def edit(score: ScoreFile):
+            return add_breath_mark_xml(score, pos, target_staff, kind, chord_index)
+
+        return await edit_file(score_path, edit, bars)
+
+    @mcp.tool(
+        description=(
+            "Add a glissando (straight or wavy) from a chord in a bar to the next chord. "
+            "Writes into the score file and reloads it in MuseScore (undo with restore_backup)."
+        ),
+        tags={"notation"},
+    )
+    async def add_glissando(
+        measure: Annotated[
+            Optional[Bar],
+            f"Bar, {BAR_HELP}. Defaults to the cursor's current bar.",
+        ] = None,
+        kind: Annotated[Literal["straight", "wavy"], "Glissando kind"] = "straight",
+        staff: Annotated[Optional[int], "Staff (0-based; defaults to cursor staff)"] = None,
+        chord_index: Annotated[int, "0-based chord index in the bar (-1 for last)"] = 0,
+        text: Annotated[str, "Glissando label (e.g. 'gliss.')"] = "gliss.",
+        score_path: Annotated[
+            Optional[str],
+            "Path of the score file. Defaults to the file of the score open in MuseScore.",
+        ] = None,
+    ):
+        bars = await bar_numbers(client)
+        if measure is None or staff is None:
+            cursor = await client.request("getCursorInfo")
+            pos = int(cursor.get("measure") or 1) if measure is None else bars.position(measure)
+            target_staff = int(cursor.get("staff") or 0) if staff is None else staff
+        else:
+            pos = bars.position(measure)
+            target_staff = staff
+
+        def edit(score: ScoreFile):
+            return add_glissando_xml(score, pos, target_staff, kind, chord_index, text)
+
+        return await edit_file(score_path, edit, bars)
+
+    @mcp.tool(
+        description=(
+            "Mute or unmute a staff's playback in the score file (mixer track and channel) "
+            "and reload it in MuseScore (undo with restore_backup)."
+        ),
+        tags={"staff"},
+    )
+    async def set_staff_mute(
+        staff: Annotated[int, "Staff number (0-based)"],
+        mute: Annotated[bool, "True to mute, False to unmute"],
+        score_path: Annotated[
+            Optional[str],
+            "Path of the score file. Defaults to the file of the score open in MuseScore.",
+        ] = None,
+    ):
+        def edit(score: ScoreFile):
+            return set_staff_mute_xml(score, staff, mute)
+
+        return await edit_file(score_path, edit)
+
+    @mcp.tool(
+        description=(
+            "Change the instrument ID (and optional MIDI program 0-127) of a staff's part in the score file "
+            "and reload it in MuseScore (undo with restore_backup)."
+        ),
+        tags={"staff"},
+    )
+    async def set_instrument_sound(
+        staff: Annotated[int, "Staff number (0-based)"],
+        instrument_id: Annotated[str, "ID of the new instrument sound (e.g. 'strings.violin')"],
+        program: Annotated[Optional[int], "Optional General MIDI program number (0-127)"] = None,
+        score_path: Annotated[
+            Optional[str],
+            "Path of the score file. Defaults to the file of the score open in MuseScore.",
+        ] = None,
+    ):
+        def edit(score: ScoreFile):
+            return set_instrument_sound_xml(score, staff, instrument_id, program)
+
+        return await edit_file(score_path, edit)

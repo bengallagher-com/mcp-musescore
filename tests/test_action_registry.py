@@ -14,6 +14,20 @@ from src.types import SEQUENCE_STEPS
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = (ROOT / "musescore-mcp-websocket.qml").read_text(encoding="utf-8")
 
+
+def test_plugin_has_visible_server_status_and_restart_path():
+    # MuseScore scans legacy plugin metadata only up to the first nested block.
+    metadata = PLUGIN.split("MuseScore {", 1)[1].split("{", 1)[0]
+    assert 'pluginType: "dialog"' in metadata
+    assert "implicitWidth:" in metadata
+    assert "implicitHeight:" in metadata
+    assert 'property string serverState: "Stopped"' in PLUGIN
+    assert 'text: "Restart Server"' in PLUGIN
+    assert "function restartServer()" in PLUGIN
+    assert "function websocketServerAvailable()" in PLUGIN
+    assert "bindWebsocketServer();" in PLUGIN
+    assert "onClicked: root.quit()" in PLUGIN
+
 MOCK_GAPS = {
     "addTuplet",
     "deleteSelection",
@@ -24,8 +38,6 @@ MOCK_GAPS = {
     "prevStaff",
     "selectCurrentMeasure",
     "selectCustomRange",
-    "setStaffMute",
-    "setInstrumentSound",
     "syncStateToSelection",
     "saveScoreAs",
     "getScorePath",

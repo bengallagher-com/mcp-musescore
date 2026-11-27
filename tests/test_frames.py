@@ -4,6 +4,7 @@ The title frame and the end-notes frame.
 """
 
 import os
+import sys
 import shutil
 import subprocess
 from pathlib import Path
@@ -247,7 +248,7 @@ def test_musescore_keeps_the_frames(tmp_path, score):
     out_dir = tmp_path / "out"  # the CLI clears the folder it writes .mscx into
     out_dir.mkdir()
     out = out_dir / "roundtrip.mscx"
-    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    env = {**os.environ, "QT_QPA_PLATFORM": "cocoa" if sys.platform == "darwin" else "offscreen"}
     musescore = find_musescore()
     assert musescore is not None
     subprocess.run(

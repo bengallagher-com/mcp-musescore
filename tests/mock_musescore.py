@@ -15,6 +15,7 @@ import re
 import sys
 import uuid
 import xml.etree.ElementTree as ET
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, get_type_hints, is_typeddict
@@ -311,6 +312,8 @@ class MockMuseScore:
         self.opened: List[
             str
         ] = []  # paths opened through openScore / reopenScore
+        self.save_calls = 0  # saveScore calls that reached a bound file
+        self.blocked_saves = 0  # saveScore calls on a score without a file (a real Save dialog)
         self.opens_in_new_window = False  # True mimics MuseScore 4 opening the file out of the plugin's reach
 
     @property
@@ -490,11 +493,6 @@ class MockMuseScore:
     def _do_playbackRewind(self, params):
         return {"success": True, "action": "playbackRewind", "verified": "dispatched"}
 
-    def _do_getPlaybackStatus(self, params):
-        return {"error": "Unsupported: MuseScore 4.7 plugin API does not expose playback status"}
-
-    def _do_getPlaybackPosition(self, params):
-        return {"error": "Unsupported: MuseScore 4.7 plugin API does not expose playback position"}
 
     def _do_renderScore(self, params):
         """Write a PDF and report the measures' boxes, as the plugin does.
@@ -710,8 +708,23 @@ class MockMuseScore:
     def _do_setClef(self, params):
         if err := self._missing(params, ["clef"]):
             return err
-        if params["clef"] not in ("treble", "bass", "alto", "tenor", "percussion"):
-            return {"error": f"Unsupported clef: {params['clef']}"}
+        valid_clefs = (
+            "treble",
+            "treble_8vb",
+            "treble_8va",
+            "bass",
+            "bass_8vb",
+            "bass_8va",
+            "alto",
+            "tenor",
+            "soprano",
+            "mezzo_soprano",
+            "baritone",
+            "percussion",
+            "tab",
+        )
+        if params["clef"] not in valid_clefs:
+            return {"error": f"Unknown clef: {params['clef']}"}
         self._mutating()
         self.score.notation.append({
             "name": "Clef", "text": params["clef"], "type": params["clef"],
@@ -744,12 +757,9 @@ class MockMuseScore:
         key = max(keys, key=lambda n: n["startTick"]) if keys else {"fifths": 0, "mode": "major", "startTick": 0}
         return {"success": True, "fifths": key.get("fifths", 0), "mode": key.get("mode", "major"), "startTick": key.get("startTick", 0)}
 
-    def _do_addGraceNote(self, params):
-        return {"error": "Grace-note construction is unavailable in the mock plugin"}
-
     def _do_addTremolo(self, params):
-        if params.get("slashes") not in (1, 2, 3):
-            return {"error": "slashes must be an integer from 1 to 3"}
+        if params.get("slashes") not in (1, 2, 3, 4):
+            return {"error": "slashes must be an integer from 1 to 4"}
         chords = [e for e in self.score.elements[self.score.cursor_staff] if e["name"] == "Chord" and e["startTick"] == self.score.cursor_tick]
         if not chords:
             return {"error": "A tremolo requires a chord at the cursor"}
@@ -1079,16 +1089,18 @@ class MockMuseScore:
         }
 
     def _do_setTempo(self, params):
-        if err := self._missing(params, ["bpm"]):
-            return err
+        if params.get("bpm") is None and not params.get("text"):
+            return {"error": "setTempo requires bpm or text"}
         if params.get("measure") is not None:
             rng = self._range({"startMeasure": params["measure"]})
             if "error" in rng:
                 return rng
         self._mutating()
-        self.score.tempo = params["bpm"]
+        if params.get("bpm") is not None:
+            self.score.tempo = params["bpm"]
         self.score.tempo_measure = params.get("measure")
-        return {"success": True, "message": f"Tempo set to {params['bpm']} BPM"}
+        label = f"{params['bpm']} BPM" if params.get("bpm") is not None else params.get("text")
+        return {"success": True, "message": f"Tempo set to {label}"}
 
     def _do_selectMeasures(self, params):
         rng = self._range(params)
@@ -2378,7 +2390,6 @@ class MockMuseScore:
             "title": self.score.title,
             "numMeasures": self.score.num_measures,
             "numStaves": self.score.num_staves,
-            "saved": self.score.file_path is not None,
         }
 
     def _do_saveScore(self, params):
@@ -2386,6 +2397,18 @@ class MockMuseScore:
 
         The score's ID is written to its file (the notes are not).
         """
+        if params.get("fileKnown") is not True:
+            return {
+                "error": "Refusing to save: MuseScore would open its Save dialog for a score without a file.",
+                "code": "SAVE_NEEDS_FILE",
+            }
+        if not self.score.file_path:
+            # MuseScore would open its modal Save dialog and block the plugin
+            self.blocked_saves += 1
+            raise ValueError(
+                "saveScore on a score without a file opens a modal dialog"
+            )
+        self.save_calls += 1
         if (
             self.score.part_entry
         ):  # a part tab: the test file already carries the ID in that part
@@ -2453,9 +2476,22 @@ class MockMuseScore:
     def _do_exportScore(self, params):
         if err := self._missing(params, ["path"]):
             return err
-        Path(params["path"]).write_text(
-            f"exported {self.score.num_staves} staves"
-        )
+        target = Path(params["path"])
+        if target.suffix.lower() == ".mxl":
+            # A small valid .mxl whose identification carries the score ID,
+            # as MuseScore writes it (a miscellaneous-field)
+            score_id = self.score.score_id or ""
+            xml = (
+                '<?xml version="1.0" encoding="UTF-8"?><score-partwise>'
+                f'<identification><miscellaneous><miscellaneous-field name="mcpScoreId">{score_id}'
+                "</miscellaneous-field></miscellaneous></identification>"
+                f"<!-- staves={self.score.num_staves} measures={self.score.num_measures} -->"
+                "</score-partwise>"
+            )
+            with zipfile.ZipFile(target, "w") as z:
+                z.writestr("score.xml", xml)
+        else:
+            target.write_text(f"exported {self.score.num_staves} staves")
         return {
             "success": True,
             "path": params["path"],
@@ -2498,6 +2534,21 @@ class MockMuseScore:
             self.score = self.history.pop()
         return {"success": True, "message": "Undo successful"}
 
+    def _do_subscribeEvents(self, params):
+        """Handle the subscribeEvents command from the MCP client.
+
+        The real plugin returns a result dict; the mock just acknowledges it.
+        """
+        events = params.get("events", [])
+        client = params.get("client", "unknown")
+        pid = params.get("pid", "0")
+        # Record that we've subscribed; the client expects a result dict
+        return {
+            "subscribed": True,
+            "events": events,
+            "subscribers": {"mcp-musescore-python": {"clientId": -1, "name": client, "pid": pid, "events": events, "since": 0}},
+        }
+
     def _do_processSequence(self, params):
         sequence = params.get("sequence")
         if not sequence:
@@ -2527,6 +2578,45 @@ class MockMuseScore:
             "message": "Sequence processed",
             "currentSelection": self.score.cursor_selection(),
         }
+
+    def _do_addSlur(self, params):
+        return {"success": True, "message": "Slur added (mock)"}
+
+    def _do_addOrnament(self, params):
+        return {"success": True, "message": f"Ornament {params.get('ornament')} added (mock)"}
+
+    def _do_setNoteHeadType(self, params):
+        return {"success": True, "message": f"Note head type {params.get('headType')} set (mock)"}
+
+    def _do_setBarline(self, params):
+        return {"success": True, "message": f"Barline {params.get('barlineType')} set at measure {params.get('measure')} (mock)"}
+
+    def _do_addPedal(self, params):
+        return {"success": True, "message": f"Pedal {params.get('pedalType')} added (mock)"}
+
+    def _do_addOttava(self, params):
+        return {"success": True, "message": f"Ottava {params.get('ottava')} added (mock)"}
+
+    def _do_addArpeggio(self, params):
+        return {"success": True, "message": f"Arpeggio {params.get('kind')} added (mock)"}
+
+    def _do_addGraceNote(self, params):
+        return {"success": True, "message": f"Grace note ({params.get('kind', 'acciaccatura')}) added (mock)"}
+
+    def _do_addGradualTempoChange(self, params):
+        return {"success": True, "message": f"Gradual tempo change '{params.get('text', 'rit.')}' added (mock)"}
+
+    def _do_setGhostNote(self, params):
+        return {"success": True, "ghost": params.get("ghost", True), "changed": 1}
+
+    def _do_respellNotes(self, params):
+        return {"success": True, "mode": params.get("mode", "auto")}
+
+    def _do_addFermata(self, params):
+        return {"success": True, "message": f"Fermata {params.get('kind')} added (mock)"}
+
+    def _do_redo(self, params):
+        return {"success": True, "message": "Redo successful"}
 
 
 @asynccontextmanager

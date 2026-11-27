@@ -276,3 +276,10 @@ def setup_notes_measures_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
     )
     async def undo():
         return await client.request("undo")
+
+    @mcp.tool(
+        description="Redo the last undone action.",
+        tags={"measures"},
+    )
+    async def redo():
+        return await client.request("redo")

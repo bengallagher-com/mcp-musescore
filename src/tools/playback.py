@@ -39,22 +39,3 @@ def setup_playback_tools(mcp: FastMCP, client: MuseScoreClient) -> None:
     async def rewind_playback():
         return await client.request("playbackRewind")
 
-    @mcp.tool(
-        description=(
-            "Read playback status. Unsupported: MuseScore 4.7's plugin API does "
-            "not expose whether audio is playing or stopped."
-        ),
-        tags={"playback"},
-    )
-    async def get_playback_status():
-        return await client.request("getPlaybackStatus")
-
-    @mcp.tool(
-        description=(
-            "Read the playback position. Unsupported: MuseScore 4.7's plugin "
-            "API does not expose the playback caret or its position."
-        ),
-        tags={"playback"},
-    )
-    async def get_playback_position():
-        return await client.request("getPlaybackPosition")

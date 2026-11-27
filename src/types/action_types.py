@@ -118,7 +118,21 @@ class addHairpinAction(TypedDict):
 
 
 class setClefParams(TypedDict):
-    clef: Literal["treble", "bass", "alto", "tenor", "percussion"]
+    clef: Literal[
+        "treble",
+        "treble_8vb",
+        "treble_8va",
+        "bass",
+        "bass_8vb",
+        "bass_8va",
+        "alto",
+        "tenor",
+        "soprano",
+        "mezzo_soprano",
+        "baritone",
+        "percussion",
+        "tab",
+    ]
 
 
 class setClefAction(TypedDict):
@@ -140,17 +154,6 @@ class getKeySignatureAction(TypedDict):
     action: Literal["getKeySignature"]
     params: Dict[str, Any]
 
-
-class addGraceNoteParams(TypedDict):
-    pitch: int
-    duration: Dict[Literal["numerator", "denominator"], int]
-    slash: NotRequired[bool]
-    tpc: NotRequired[int]
-
-
-class addGraceNoteAction(TypedDict):
-    action: Literal["addGraceNote"]
-    params: addGraceNoteParams
 
 
 class addTremoloParams(TypedDict):
@@ -189,26 +192,6 @@ class addInstrumentParams(TypedDict):
 class addInstrumentAction(TypedDict):
     action: Literal["addInstrument"]
     params: addInstrumentParams
-
-
-class setStaffMuteParams(TypedDict):
-    staff: int
-    mute: bool
-
-
-class setStaffMuteAction(TypedDict):
-    action: Literal["setStaffMute"]
-    params: setStaffMuteParams
-
-
-class setInstrumentSoundParams(TypedDict):
-    staff: int
-    instrumentId: str
-
-
-class setInstrumentSoundAction(TypedDict):
-    action: Literal["setInstrumentSound"]
-    params: setInstrumentSoundParams
 
 
 class getStaffMetadataParams(TypedDict):
@@ -310,8 +293,10 @@ class prevStaffAction(TypedDict):
 
 
 class setTempoParams(TypedDict):
-    bpm: float
+    bpm: NotRequired[float]
     measure: NotRequired[Bar]
+    text: NotRequired[str]
+    beatUnit: NotRequired[str]
 
 
 class setTempoAction(TypedDict):
@@ -713,7 +698,17 @@ class addTextParams(TypedDict):
     bold: NotRequired[bool]
     color: NotRequired[str]
     placement: NotRequired[Literal["above", "below"]]
-    kind: NotRequired[Literal["staff", "expression"]]
+    kind: NotRequired[
+        Literal[
+            "staff",
+            "expression",
+            "system",
+            "fingering",
+            "sticking",
+            "playing_technique",
+            "figured_bass",
+        ]
+    ]
 
 
 class addTextAction(TypedDict):
@@ -730,7 +725,20 @@ class addArticulationParams(TypedDict):
     endBeat: NotRequired[float]
     pitches: NotRequired[List[int]]
     symbol: Literal[
-        "half_open", "open", "closed", "accent", "marcato", "staccato", "tenuto"
+        "half_open",
+        "open",
+        "closed",
+        "accent",
+        "marcato",
+        "staccato",
+        "staccatissimo",
+        "tenuto",
+        "portato",
+        "sforzato",
+        "up_bow",
+        "down_bow",
+        "snap_pizzicato",
+        "harmonic",
     ]
 
 
@@ -800,6 +808,208 @@ class beamOverRestsAction(TypedDict):
     params: beamOverRestsParams
 
 
+class addSlurParams(TypedDict):
+    startMeasure: NotRequired[Bar]
+    endMeasure: NotRequired[Bar]
+    startStaff: NotRequired[int]
+    endStaff: NotRequired[int]
+
+
+class addSlurAction(TypedDict):
+    action: Literal["addSlur"]
+    params: addSlurParams
+
+
+class addOrnamentParams(TypedDict):
+    ornament: Literal[
+        "trill",
+        "short_trill",
+        "long_trill",
+        "mordent",
+        "inverted_mordent",
+        "upper_mordent",
+        "lower_mordent",
+        "turn",
+        "inverted_turn",
+        "turn_slash",
+        "shake",
+        "haydn",
+        "tremblement",
+    ]
+
+
+class addOrnamentAction(TypedDict):
+    action: Literal["addOrnament"]
+    params: addOrnamentParams
+
+
+class setNoteHeadTypeParams(TypedDict):
+    headType: Literal[
+        "normal",
+        "cross",
+        "x",
+        "plus",
+        "xcircle",
+        "withx",
+        "diamond",
+        "large_diamond",
+        "triangle",
+        "triangle_up",
+        "triangle_down",
+        "slash",
+        "slashed1",
+        "slashed2",
+        "square",
+        "circle",
+        "heavy_x",
+        "rectangle",
+        "sol",
+        "la",
+        "fa",
+        "mi",
+        "do",
+        "re",
+        "ti",
+        "none",
+    ]
+
+
+class setNoteHeadTypeAction(TypedDict):
+    action: Literal["setNoteHeadType"]
+    params: setNoteHeadTypeParams
+
+
+class setBarlineParams(TypedDict):
+    measure: Bar
+    barlineType: Literal[
+        "normal",
+        "double",
+        "final",
+        "start_repeat",
+        "end_repeat",
+        "end_start_repeat",
+        "dashed",
+        "dotted",
+        "heavy",
+        "double_heavy",
+        "reverse_end",
+    ]
+
+
+class setBarlineAction(TypedDict):
+    action: Literal["setBarline"]
+    params: setBarlineParams
+
+
+class addPedalParams(TypedDict):
+    pedalType: Literal["sustain", "sostenuto", "una_corda"]
+    startMeasure: NotRequired[Bar]
+    endMeasure: NotRequired[Bar]
+    staff: NotRequired[int]
+
+
+class addPedalAction(TypedDict):
+    action: Literal["addPedal"]
+    params: addPedalParams
+
+
+class addOttavaParams(TypedDict):
+    ottava: Literal["8va", "8vb", "15ma", "15mb", "22ma", "22mb"]
+    startMeasure: NotRequired[Bar]
+    endMeasure: NotRequired[Bar]
+    staff: NotRequired[int]
+
+
+class addOttavaAction(TypedDict):
+    action: Literal["addOttava"]
+    params: addOttavaParams
+
+
+class addArpeggioParams(TypedDict):
+    kind: Literal[
+        "normal",
+        "up",
+        "down",
+        "bracket",
+        "up_straight",
+        "down_straight",
+        "up_down",
+        "down_up",
+    ]
+
+
+class addArpeggioAction(TypedDict):
+    action: Literal["addArpeggio"]
+    params: addArpeggioParams
+
+
+class addFermataParams(TypedDict):
+    kind: Literal["normal", "short", "long", "very_long", "above", "below"]
+    placement: NotRequired[Literal["above", "below"]]
+
+
+class addFermataAction(TypedDict):
+    action: Literal["addFermata"]
+    params: addFermataParams
+
+
+class addGraceNoteParams(TypedDict):
+    pitch: NotRequired[int]
+    kind: NotRequired[
+        Literal[
+            "acciaccatura",
+            "appoggiatura",
+            "grace4",
+            "grace16",
+            "grace32",
+            "grace8_after",
+            "grace16_after",
+            "grace32_after",
+        ]
+    ]
+    slash: NotRequired[bool]
+
+
+class addGraceNoteAction(TypedDict):
+    action: Literal["addGraceNote"]
+    params: addGraceNoteParams
+
+
+class setGhostNoteParams(TypedDict):
+    ghost: NotRequired[bool]
+
+
+class setGhostNoteAction(TypedDict):
+    action: Literal["setGhostNote"]
+    params: setGhostNoteParams
+
+
+class respellNotesParams(TypedDict):
+    mode: NotRequired[Literal["auto", "sharps", "flats"]]
+
+
+class respellNotesAction(TypedDict):
+    action: Literal["respellNotes"]
+    params: respellNotesParams
+
+
+class redoAction(TypedDict):
+    action: Literal["redo"]
+    params: Dict[str, Any]
+
+
+class addGradualTempoChangeParams(TypedDict):
+    startMeasure: Bar
+    endMeasure: NotRequired[Bar]
+    text: NotRequired[str]
+    staff: NotRequired[int]
+
+
+class addGradualTempoChangeAction(TypedDict):
+    action: Literal["addGradualTempoChange"]
+    params: addGradualTempoChangeParams
+
+
 ActionSequence = List[
     getScoreAction
     | addNoteAction
@@ -813,13 +1023,10 @@ ActionSequence = List[
     | setClefAction
     | setKeySignatureAction
     | getKeySignatureAction
-    | addGraceNoteAction
     | addTremoloAction
     | editNoteAction
     | transposeSelectedNotesAction
     | addInstrumentAction
-    | setStaffMuteAction
-    | setInstrumentSoundAction
     | getStaffMetadataAction
     | setStaffVisibilityAction
     | listPartsAction
@@ -869,6 +1076,19 @@ ActionSequence = List[
     | removeArticulationsAction
     | ghostNotesAction
     | beamOverRestsAction
+    | addSlurAction
+    | addOrnamentAction
+    | setNoteHeadTypeAction
+    | setBarlineAction
+    | addPedalAction
+    | addOttavaAction
+    | addArpeggioAction
+    | addFermataAction
+    | addGraceNoteAction
+    | setGhostNoteAction
+    | respellNotesAction
+    | redoAction
+    | addGradualTempoChangeAction
     | addSectionCountsAction
 ]
 

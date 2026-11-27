@@ -9,7 +9,7 @@ Repeats, drum charts and drum notation have [their own page](drum-charts.md).
 ## Reading the Score
 - `get_score(start_measure, end_measure, staves, format)` - Read the score as LilyPond (`format="json"` for the raw analysis), 16 measures at a time by default, optionally only some staves. Each staff is reported with its instrument name, and markings such as dynamics, hairpins, clefs, key signatures, lyrics, and chord symbols are listed per measure, along with the measure's own markers (Segno, Coda, To Coda, Fine), jumps (D.S. al Coda…) and line, page and section breaks. A chord symbol imported from MusicXML shows as `Harmony (name not readable: save the score, close it and open it again; saving alone is not enough)` until then
 - `render(page, measures)` - Show the score as MuseScore engraves it, as an image, to check layout that the text can't show: overlapping chord symbols, marker placement, system breaks, spacing. `page=N` gives a whole page (default page 1), fitted to 1568 px; `measures="5-8"` crops those bars at 25 px per staff space, with everything attached to them (chord symbols, texts, lyrics, markers such as a To Coda past the barline) and a small margin, as they stand on their systems: the systems are cut in one piece per page (what stands between them shows once, and nothing of the systems above and below), and their other bars are left blank. Bars inside a multi-measure rest can't be cropped; render their page instead. `measures` names bars as printed in the score, and so does the caption
-- `save_score(score_path)` - Save the open score to an explicit existing `.mscz` or `.mscx` file after verifying that its score identity and shape match. It never opens a Save dialog or chooses a path
+- `save_score(score_path, overwrite=False, reopen=True)` - Make sure the open score is saved in a file at exactly `score_path` (`.mscz` or `.mscx`, in an existing folder). A score that already has a file is saved there silently, after checking its score identity and shape; if `score_path` is another file, that file is copied to it (a lossless Save As, and a different existing file is only replaced with `overwrite=True`). A brand-new score has no file: it is exported as MusicXML, converted to a score file with MuseScore's command line (found through `MUSESCORE_BIN` or the usual install locations) and reopened from that file, so later saves are silent and lossless. That first save goes through MusicXML, so a few MuseScore-only details (highlights, boxed labels) may be lost; the reply says so. It never opens a Save dialog. The file tools (`set_score_header`, `set_end_notes`, `apply_measure_repeats`, ...) need the score to have a file: call `save_score` first for a new score
 - `open_score(path)` - Save and identify the current score, then close it and open an explicit existing `.mscz` or `.mscx` path in the same plugin window. If opening fails, the current score is reopened as a fallback
 - `export_score(path, format, overwrite)` - Export to an explicit matching `.pdf`, `.svg`, `.png`, `.mxl`, or `.musicxml` path. Existing files are preserved unless `overwrite=true`. The plugin's `writeScore` route does not support `.mscz` or `.mscx` writes, so those formats are refused
 - `ping_musescore()` - Test connection to MuseScore
@@ -20,12 +20,10 @@ Repeats, drum charts and drum notation have [their own page](drum-charts.md).
 - `play_score` - Dispatch MuseScore playback from its current playback position. The plugin confirms dispatch, not audible output.
 - `stop_playback` - Dispatch the MuseScore stop action. Playback state is not readable through the plugin API.
 - `rewind_playback` - Dispatch rewind to the beginning. Arbitrary seeking is not exposed by MuseScore 4.7's plugin API.
-- `get_playback_status` - Unsupported: MuseScore 4.7's plugin API does not expose whether playback is active.
-- `get_playback_position` - Unsupported: MuseScore 4.7's plugin API does not expose the playback caret position.
 
 ## Score Files
-- `save_score(score_path)` - Save the open score; a fresh `.mscz`/`.mscx` path uses Save As.
-- `get_score_path()` - Read the current score path and saved state.
+- `save_score(score_path, overwrite, reopen)` - Persist the open score at exactly this `.mscz`/`.mscx` path: a silent save (plus a copy for Save As) if the score has a file, otherwise a MusicXML export converted by MuseScore's command line and reopened. Creates the file the file tools need.
+- `get_score_path()` - Find the score's file by its score identity, without saving: `path` (`""` if none), `saved`, `candidates`.
 - `open_score(score_path)` - Open an explicit `.mscz` or `.mscx` score path.
 - `export_score(score_path, format, overwrite)` - Export the open score to an explicit PDF, SVG, PNG, MusicXML, or MXL path.
 
@@ -56,11 +54,22 @@ Navigation results come back as LilyPond with measure, beat and staff metadata.
 ## Core Notation Editing
 - `add_dynamic(dynamic)` - Add a dynamic such as `p`, `mf`, or `ff` at the cursor
 - `add_hairpin(hairpin)` - Add a `crescendo` or `diminuendo` across the current selection
-- `set_clef(clef)` - Add a visible `treble`, `bass`, `alto`, `tenor`, or `percussion` clef change
+- `set_clef(clef)` - Add a visible clef change (`treble`, `treble_8vb`, `treble_8va`, `bass`, `bass_8vb`, `bass_8va`, `alto`, `tenor`, `soprano`, `mezzo_soprano`, `baritone`, `percussion`, or `tab`)
 - `set_key_signature(fifths, mode)` - Set one idempotent, system-wide key signature from -7 to 7 fifths in `major` or `minor` mode
 - `get_key_signature(measure)` - Read the effective key signature at a bar or the cursor
-- `add_grace_note(pitch, duration, slash, tpc)` - Add a grace note before the cursor chord, or return an unsupported error without mutation
-- `add_tremolo(slashes, kind)` - Add a read-back-verified single-chord tremolo
+- `add_tremolo(slashes, kind)` - Add a single-chord tremolo (1–4 slashes)
+- `add_grace_note(pitch, kind, slash)` - Add a grace note (`acciaccatura`, `appoggiatura`, `grace4`, `grace16`, `grace32`, etc.) to the chord at the cursor
+- `set_ghost_note(ghost)` - Mark or unmark the selected note(s) as ghost notes (parenthesized noteheads)
+- `respell_notes(mode)` - Respell selected notes enharmonically (`auto`, `sharps`, or `flats`)
+- `add_ornament(ornament)` - Add an ornament (trill, mordent, turn, etc.) at the cursor
+- `set_note_head_type(head_type)` - Set the note head type of selected notes
+- `set_barline(measure, barline_type)` - Set the barline type at the end of a measure
+- `add_pedal(pedal_type, start_measure, end_measure, staff)` - Add a pedal marking at the cursor or over a measure range
+- `add_ottava(ottava, start_measure, end_measure, staff)` - Add an ottava line at the cursor or over a measure range
+- `add_breath_mark(measure, kind, staff, chord_index, score_path)` - Add a breath mark or caesura in a bar (writes into the score file and reloads)
+- `add_arpeggio(kind)` - Add an arpeggio to the chord at the cursor
+- `add_glissando(measure, kind, staff, chord_index, text, score_path)` - Add a straight or wavy glissando between chords (writes into the score file and reloads)
+- `add_fermata(kind, placement)` - Add a fermata at the cursor, above or below the staff
 - `edit_note(pitch, duration)` - Edit the pitch and/or duration of exactly one selected single-note chord
 - `transpose_selected_notes(semitones)` - Transpose notes in the current selection by a chromatic interval
 
@@ -70,8 +79,10 @@ Navigation results come back as LilyPond with measure, beat and staff metadata.
 - `delete_selection(measure)` - Delete current selection or specific measure
 - `delete_measures(start_measure, end_measure)` - Remove whole measures on every staff (later measures are renumbered; works with multi-measure rests on, and reports an error if MuseScore deleted fewer measures)
 - `set_time_signature(numerator, denominator)` - Change time signature
-- `set_tempo(bpm, measure)` - Add a tempo marking at the cursor or at a measure
+- `set_tempo(bpm, measure, text, beat_unit)` - Add a tempo marking (BPM and/or text) at the cursor or at a measure
+- `add_gradual_tempo_change(start_measure, end_measure, text, staff)` - Add a gradual tempo change line (`rit.`, `accel.`, etc.) over a measure range
 - `undo()` - Undo last action
+- `redo()` - Redo last undone action
 
 ## Staves & Instruments
 - `add_instrument(instrument_id)` - Add a staff/instrument
@@ -153,8 +164,6 @@ The table below is the complete public registry. The detailed descriptions above
 | `play_score` |
 | `stop_playback` |
 | `rewind_playback` |
-| `get_playback_status` |
-| `get_playback_position` |
 | `get_cursor_info` |
 | `go_to_measure` |
 | `go_to_final_measure` |
@@ -176,8 +185,10 @@ The table below is the complete public registry. The detailed descriptions above
 | `set_clef` |
 | `set_key_signature` |
 | `get_key_signature` |
-| `add_grace_note` |
 | `add_tremolo` |
+| `add_grace_note` |
+| `set_ghost_note` |
+| `respell_notes` |
 | `edit_note` |
 | `transpose_selected_notes` |
 | `insert_measure` |
@@ -185,6 +196,7 @@ The table below is the complete public registry. The detailed descriptions above
 | `delete_selection` |
 | `delete_measures` |
 | `undo` |
+| `redo` |
 | `add_instrument` |
 | `get_staff_metadata` |
 | `set_staff_visibility` |
@@ -193,13 +205,9 @@ The table below is the complete public registry. The detailed descriptions above
 | `set_instrument_sound` |
 | `set_instrument_transposition` |
 | `set_staff_metadata` |
-| `play_score` |
-| `stop_playback` |
-| `rewind_playback` |
-| `get_playback_status` |
-| `get_playback_position` |
 | `set_time_signature` |
 | `set_tempo` |
+| `add_gradual_tempo_change` |
 | `get_style` |
 | `set_style` |
 | `get_layout` |
@@ -229,6 +237,16 @@ The table below is the complete public registry. The detailed descriptions above
 | `collapse_to_repeat` |
 | `simplify_roll` |
 | `add_articulation` |
+| `add_slur` |
+| `add_ornament` |
+| `set_note_head_type` |
+| `set_barline` |
+| `add_pedal` |
+| `add_ottava` |
+| `add_breath_mark` |
+| `add_arpeggio` |
+| `add_glissando` |
+| `add_fermata` |
 | `remove_articulations` |
 | `beam_over_rests` |
 | `ghost_notes` |

@@ -139,6 +139,21 @@ class ScoreFile:
         """
         return self.score.findall("Staff")
 
+    def read_entry(self, name: str) -> Optional[bytes]:
+        """Read a non-mscx entry from a .mscz archive, or None if absent."""
+        for info, data in self._entries:
+            if info.filename == name:
+                return data
+        return None
+
+    def write_entry(self, name: str, data: bytes) -> None:
+        """Update or add a non-mscx entry in a .mscz archive."""
+        for i, (info, _) in enumerate(self._entries):
+            if info.filename == name:
+                self._entries[i] = (info, data)
+                return
+        self._entries.append((zipfile.ZipInfo(name), data))
+
     def drop_entries(self, prefix: str) -> int:
         """Remove archive entries under a prefix, and their container.xml lines.
 

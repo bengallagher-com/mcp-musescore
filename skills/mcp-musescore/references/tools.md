@@ -2,7 +2,7 @@
 
 This reference describes the tools currently registered by `server.py` and the JSON actions sent to the MuseScore QML plugin. Use the Python function names when calling MCP. Use the camelCase action names only inside `processSequence`.
 
-The server currently registers 99 public tools.
+The server currently registers 111 public tools.
 
 Bars are named as printed in the score, the way the user names them: pass the number the user says, as an int or a string. A pickup bar is bar 0. A number printed on two bars (a split bar, or a section that counts from 1 again) is `"12a"` and `"12b"`; a bare `12` is then refused with a question to ask the user. A bar that isn't printed (e.g. 10 after `number_bars_as_played` jumps from 8 to 17) is refused with the score's numbering. Replies, errors and suggested tool calls use printed bars too. The `int` measure parameters below take such a bar.
 
@@ -27,8 +27,6 @@ Bars are named as printed in the score, the way the user names them: pass the nu
 | `play_score` | none | Dispatches `action://playback/play`; the plugin can confirm dispatch but not audible playback. |
 | `stop_playback` | none | Dispatches `action://playback/stop`; playback state is not readable through the plugin API. |
 | `rewind_playback` | none | Dispatches `action://playback/rewind-start` to rewind to the beginning. Arbitrary seeking is unsupported. |
-| `get_playback_status` | none | Unsupported: MuseScore 4.7's plugin API has no readable playback status. |
-| `get_playback_position` | none | Unsupported: MuseScore 4.7's plugin API has no readable playback position. |
 
 `get_score` lists each measure's markers (Segno, Coda, Fine), jumps (D.S. al Coda) and line, page and section breaks under `[Markings]`, with the dynamics and other markings.
 
@@ -68,6 +66,7 @@ Duration values are JSON objects such as `{"numerator": 1, "denominator": 4}` fo
 | `delete_selection` | `measure: int | null = null` | Deletes the current selection, or a specified measure when provided. Treat as destructive and verify immediately. |
 | `delete_measures` | `start_measure: int`, `end_measure: int \| None = None` | Removes whole measures on every staff (MuseScore's Remove selected range), with multi-measure rests switched off meanwhile; errors if MuseScore deleted fewer measures than asked. Later measures are renumbered, so remove ranges from the last one backwards. |
 | `undo` | none | Undoes the last MuseScore operation. |
+| `redo` | none | Redoes the last undone MuseScore operation. |
 
 ## Staff, instruments, time, and style
 
@@ -82,7 +81,8 @@ Duration values are JSON objects such as `{"numerator": 1, "denominator": 4}` fo
 | `set_instrument_transposition` | `staff: int`, `instrument_id: str`, `transpose_diatonic: int`, `transpose_chromatic: int`, `instrument_name: str = ""`, `score_path: str \| None = None` | Edits `transposeDiatonic` and `transposeChromatic` under the exact `Part/Instrument` owning the staff. The required `instrument_id` and optional name prevent editing the wrong instrument; missing XML fields are created and returned as warnings. Backs up and reloads the score; use `restore_backup` to undo. |
 | `set_staff_metadata` | `staff: int`, `part_name`, `short_name`, `track_name`, `score_path` | Updates saved staff/part names, backs up the score, and reloads it. Omitted names are preserved. |
 | `set_time_signature` | `numerator: int = 4`, `denominator: int = 4` | Sets the time signature at the current score context. |
-| `set_tempo` | `bpm: float`, `measure: int \| None = None` | Adds a tempo marking (quarter-note BPM) at the cursor, or at the start of `measure`. |
+| `set_tempo` | `bpm: float \| None = None`, `measure: int \| None = None`, `text: str \| None = None`, `beat_unit: str \| None = None` | Adds a tempo marking (BPM and/or text) at the cursor, or at the start of `measure`. |
+| `add_gradual_tempo_change` | `start_measure: int`, `end_measure: int \| None = None`, `text: str = "rit."`, `staff: int = 0` | Adds a gradual tempo change line (`rit.`, `accel.`, etc.) over a measure range. |
 | `get_style` | `keys: list[str]` | Reads score style settings (Format → Style) by MuseScore's internal key, e.g. `createMultiMeasureRests`. Returns `styles`, and lists under `unknown` the keys MuseScore does not have. |
 | `set_style` | `styles: dict` | Changes style settings, given as `{key: value}`. An unknown key is refused, and the settings before it stay applied. Returns each value as MuseScore reads it back. |
 | `get_layout` | `keys: list[str]` | Reads layout-related style keys and reports unknown keys. |
@@ -130,13 +130,25 @@ To compress a score: call `find_repeated_measures`, then run each passage's `app
 | `collapse_to_repeat` | `start: int`, `end: int`, `phrase_bars: int = 1`, `force: bool = false` | Keeps the first `phrase_bars` bars of `start..end` between repeat barlines with play count `(end - start + 1) / phrase_bars`, deletes the rest. Affects every staff; refuses when copies differ in more than the cymbal on beat 1 and ghost notes unless `force`. Reports `differences_dropped` and `ghost_or_crash_differences_dropped`. Use in a part-only score. |
 | `simplify_roll` | `staff: int`, `start_measure: int`, `end_measure: int`, `end_beat: float \| None`, `drums: list[str] = ["crash"]`, `pitches: list[int] \| None`, `slashes: int = 3`, `start_beat: float = 1`, `score_path` | Rewrites a cymbal roll (repeated/tied notes from `start_beat` of `start_measure` to `end_beat` of `end_measure`; beats in the time signature's unit, e.g. eighths in 12/8; earlier hits in the first bar stay) as one long note per bar, tied, with a tremolo (lengths no single value can hold become tied notes); other notes of the first chord (e.g. a kick) move to voice 2. If the cymbals at the start are tied from earlier hits, the start moves back to the first of them (`start_moved_back`), so the roll is continuous. Refuses if other notes or rests are inside. File edit + reload. |
 | `add_articulation` | `start_measure`, `end_measure`, `symbol` (`half_open`, `open`, `closed`, `accent`, `marcato`, `staccato`, `tenuto`), `drums`/`pitches`, staves, `start_beat`/`end_beat` | Adds the symbol to every chord in the range containing the drums (e.g. half-open hi-hats). Idempotent. |
+| `add_slur` | `start_measure`, `end_measure`, `first_staff`, `last_staff` | Adds a slur over the given range. Falls back to the current selection if no range is specified. |
+| `add_ornament` | `ornament` (`trill`, `short_trill`, `long_trill`, `mordent`, `inverted_mordent`, `upper_mordent`, `lower_mordent`, `turn`, `inverted_turn`, `shake`) | Adds an ornament at the cursor. |
+| `set_note_head_type` | `head_type` (`normal`, `cross`, `x`, `diamond`, `triangle`, `slash`, `square`, `circle`, `heavy_x`, `rectangle`, `none`) | Changes the note head type of the selected note(s). |
+| `set_barline` | `measure`, `barline_type` (`normal`, `double`, `final`, `start_repeat`, `end_repeat`, `end_start_repeat`, `dashed`, `dotted`) | Sets the barline type at the end of a measure. |
+| `add_pedal` | `pedal_type` (`sustain`, `sostenuto`, `una_corda`) | Adds a pedal marking at the cursor. |
+| `add_ottava` | `ottava` (`8va`, `8vb`, `15ma`, `15mb`, `22ma`, `22mb`) | Adds an ottava line at the cursor. |
+| `add_breath_mark` | `kind` (`breath`, `caesura`, `caesura_short`, `caesura_curved`) | Adds a breath mark or caesura at the cursor. |
+| `add_arpeggio` | `kind` (`up`, `down`, `up_down`, `down_up`) | Adds an arpeggio to the chord at the cursor. |
+| `add_glissando` | `kind` (`straight`, `wavy`) | Adds a glissando from the chord at the cursor to the next chord. |
+| `add_fermata` | `kind` (`normal`, `short`, `long`, `very_long`, `above`, `below`) | Adds a fermata at the cursor, above or below the staff. |
 | `add_dynamic` | `dynamic` | Adds a dynamic such as `p`, `mf`, or `ff` at the cursor. |
 | `add_hairpin` | `hairpin` (`crescendo` or `diminuendo`) | Adds a hairpin across the current selection. |
 | `set_clef` | `clef` (`treble`, `bass`, `alto`, `tenor`, or `percussion`) | Adds a visible clef change at the cursor. |
 | `set_key_signature` | `fifths`, `mode` (`major` or `minor`) | Sets one idempotent, system-wide key signature at the cursor. |
 | `get_key_signature` | `measure: int \| None` | Reads the effective key signature at a bar or cursor. |
-| `add_grace_note` | `pitch`, `duration`, `slash`, `tpc` | Adds a grace note before the cursor chord, or returns an unsupported error without mutation. |
-| `add_tremolo` | `slashes: int`, `kind` | Adds a read-back-verified single-chord tremolo. |
+| `add_tremolo` | `slashes: int`, `kind` | Adds a single-chord tremolo (1–4 slashes). |
+| `add_grace_note` | `pitch: int \| None = None`, `kind: str = "acciaccatura"`, `slash: bool = true` | Adds a grace note to the chord at the cursor. |
+| `set_ghost_note` | `ghost: bool = true` | Marks or unmarks selected note(s) as ghost notes (parenthesized noteheads). |
+| `respell_notes` | `mode: "auto" \| "sharps" \| "flats" = "auto"` | Respells selected notes enharmonically. |
 | `edit_note` | `pitch`, `duration` | Edits exactly one selected single-note chord; at least one value is required. |
 | `transpose_selected_notes` | `semitones` | Transposes notes in the current selection chromatically. Instrument transposition XML is not changed. |
 | `remove_articulations` | range, `symbols = ["half_open", "open", "closed"]`, `drums`/`pitches` | Removes those articulations. |
@@ -175,18 +187,21 @@ The currently accepted inner actions are:
 
 ```text
 getScore, addNote, addTie, addTiedNote, addRest, addTuplet, addLyrics, addDynamic, addHairpin,
-setClef, setKeySignature, getKeySignature, addGraceNote, addTremolo, editNote, transposeSelectedNotes, addInstrument,
-setStaffMute, setInstrumentSound, getStaffMetadata, setStaffVisibility, listParts,
+setClef, setKeySignature, getKeySignature, addTremolo, addGraceNote, setGhostNote, respellNotes,
+editNote, transposeSelectedNotes, addInstrument,
+getStaffMetadata, setStaffVisibility, listParts,
 appendMeasure, deleteSelection, getCursorInfo,
 goToMeasure, nextElement, prevElement, selectCurrentMeasure, insertMeasure,
 goToFinalMeasure, goToBeginningOfScore, setTimeSignature, nextStaff, prevStaff,
-setTempo, selectMeasures, deleteMeasures, setRepeatBarlines, addVolta, colorRange,
+setTempo, addGradualTempoChange, redo, selectMeasures, deleteMeasures, setRepeatBarlines, addVolta, colorRange,
 setStyle, getLayout, setLayout, addRehearsalMark, addMarker, setChordSymbol, moveChordSymbol, addBreak,
 setMeasuresPerSystem, findElements, setProperties, setMeasureStretch,
 removeAnnotations, removeParts, addHighlight, addLabel, clearHighlights,
 highlightNotes, highlightMarkings, highlightSymbols, setMeasureNumbering,
 numberAsPlayed, addText, addArticulation, removeArticulations, ghostNotes,
-beamOverRests, addSectionCounts, processSequence
+beamOverRests, addSlur, addOrnament, setNoteHeadType, setBarline, addPedal,
+addOttava, addArpeggio, addFermata,
+addSectionCounts, processSequence
 ```
 
 The range actions take `measure` and `startMeasure`/`endMeasure` as printed in the score before the sequence (inclusive) and `startStaff`/`endStaff` (0-based, `endStaff` exclusive).
@@ -205,4 +220,4 @@ Each action uses a `params` object. Examples:
 
 `syncStateToSelection` is an internal QML action, not a public MCP tool.
 
-The list above contains the 66 typed sequence steps. The QML allowlist also permits nested `processSequence`, making 67 accepted command names at the plugin boundary; the public MCP tool count remains 95. File edits, playback, rendering, and other server-side operations stay outside the batch registry.
+The list above contains the 78 typed sequence steps. The QML allowlist also permits nested `processSequence`, making 79 accepted command names at the plugin boundary; the public MCP tool count remains 106. File edits, playback, rendering, and other server-side operations stay outside the batch registry.
