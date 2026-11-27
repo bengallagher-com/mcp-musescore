@@ -27,7 +27,7 @@ These come from the user's feedback on earlier charts. Follow them unless the us
 - **Bar counts in fours, in the section labels.** Each section label gets its length as drummers count it, in parentheses: "Chorus 4 (4+2)", black, in the label's own box (`label_section_counts`, which also sets the labels to 12 pt with 1 staff space around them, the look the user settled on). 6 bars → "4+2", 8 → "2x4", 10 → "2x4+2", 12 → "3x4", 7 → "4+3". A lead-in of 2 or more bars before the section's first groove bar is counted on its own (the intro's rest bar and pickup fill: "2+4+2"); a single bar is not ("2x4+2", not "1+2x4+1"). Bars in another time signature are counted on their own ("4+2+2": 4 bars, 2 bars of 3/4, 2 bars). A count-in bar excluded from the bar numbers is not counted. A count already written in a label is the user's: keep it (the tools do while it still adds up). The structure page shows the same counts in its Bars column, never plain numbers.
 - **No red counts beside the labels** and no extra system spacing to make room for counts: MuseScore doesn't leave room between systems for text placed by hand, so they run into the dynamics of the system above. Only if the user explicitly asks for them (`placement="beside"`).
 - **Header:** title = song name, subtitle = artist, no composer (nothing top right), part name "Drums" top left.
-- **Bar numbers the user mentions are the numbers shown on the chart** (as played). Convert them to positions before calling tools: `get_score` shows each bar as `% m.N (bar M)`, where N is the position.
+- **Bar numbers the user mentions are the numbers printed on the chart** (as played). Pass printed bar numbers directly to the tools: `get_score` shows each bar as `% bar N` (as printed), and the MCP server resolves printed bar numbers automatically.
 
 ## Setup
 
@@ -79,13 +79,13 @@ If the open score is already a chart (only a drum staff, repeat barlines with pl
   - `every_n` → "**", meaning "crash every other bar/time" (n = 2) or "every n bars/times" (equispaced). Use the `legend` text the analysis gives ("time" for phrases longer than a bar).
   - `every_bar` → no mark: the collapsed bar already plays the crash every time.
   - `irregular` → no standard mark; tell the user (`description`, e.g. "crash on 2nd time only") and ask how to show it, or keep the run written out.
-  - Put the mark above the first kept bar with `add_text` (`text="*"` or `"**"`, `size=10`, `italic=false`, `color="#000000"`). No long text on the bars.
-- Legend: one `add_text` on bar 1 with `placement="above"` (it then sits right under the tempo marking), `size=8`, `italic=true`, `color="#000000"`, with only the marks used, e.g. `* crash on 1st time only   ** crash every other bar`. If "**" stands for different intervals in different sections, say which, e.g. `** crash every other bar (verses), every 4 bars (choruses)`.
+  - Put the mark above the first kept bar with `add_text` (`text="*"` or `"**"`, `font_size=10`, `italic=false`, `color="#000000"`). No long text on the bars.
+- Legend: one `add_text` on bar 1 with `placement="above"` (it then sits right under the tempo marking), `font_size=8`, `italic=true`, `color="#000000"`, with only the marks used, e.g. `* crash on 1st time only   ** crash every other bar`. If "**" stands for different intervals in different sections, say which, e.g. `** crash every other bar (verses), every 4 bars (choruses)`.
 - Bar numbers as played: `number_bars_as_played(exclude_from_count=[1])` when bar 1 is a silent intro bar (the user's convention). Re-run it after any change to repeats.
 
 ## 3. Notation
 
-Positions changed while collapsing: read them again with `get_score` (`% m.N (bar M)`).
+Bar numbering changed while collapsing and renumbering: read the updated printed bars with `get_score` (`% bar N`).
 
 - Half-open hi-hats where the user said: `add_articulation(start_measure, end_measure, drums=["hi-hat"], symbol="half_open")`. Open hi-hats (pitch 46, circled x) already show as open; don't add symbols to them.
 - Cymbal rolls: `simplify_roll(staff, start_measure, end_measure, start_beat, end_beat, drums=["crash"])`. The roll starts on `start_beat` of `start_measure` (default 1); hits before it in that bar stay as written. If the cymbals there are tied from earlier hits (a Guitar Pro import writes a crash on beat 1 left ringing into a tremolo from beat 7), the tool moves the start back to the first of those hits by itself and reports `start_moved_back`: the user wants one continuous roll from that hit. Other notes of the first chord (a kick under the crash) stay, in voice 2. `start_beat` and `end_beat` count the time signature's beats: in 12/8 an eighth, so a roll from the 4th dotted quarter of bar 93 to the end of the second dotted quarter of bar 94 is `start_measure=93, start_beat=7, end_measure=94, end_beat=6`. Lengths that don't fit one note value become tied notes. It edits the file and reloads the score. Don't ask the user to choose between workarounds: roll exactly the span they described.
